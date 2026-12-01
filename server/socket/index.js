@@ -1,0 +1,31 @@
+const { Server } = require('socket.io');
+const socketAuth = require('./auth');
+
+const initSocket = (httpServer) => {
+  const io = new Server(httpServer, {
+    cors: {
+      origin: process.env.CLIENT_URL || 'http://localhost:5173',
+      credentials: true,
+    },
+  });
+
+  // Reject anyone without a valid JWT before the connection is accepted
+  io.use(socketAuth);
+
+  io.on('connection', (socket) => {
+    console.log(`Socket connected: ${socket.user.name} (${socket.id})`);
+
+    // Test helper: returns the authenticated user (used by scripts/test-socket.js)
+    socket.on('whoami', (ack) => {
+      if (typeof ack === 'function') ack(socket.user);
+    });
+
+    socket.on('disconnect', (reason) => {
+      console.log(`Socket disconnected: ${socket.user.name} (${socket.id}) - ${reason}`);
+    });
+  });
+
+  return io;
+};
+
+module.exports = { initSocket };
