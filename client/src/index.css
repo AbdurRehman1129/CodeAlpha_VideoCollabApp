@@ -116,3 +116,98 @@ a {
   border-radius: 8px;
   font-size: 0.9rem;
 }
+
+/* ---------- Phase 4: lobby and room ---------- */
+.lobby-card {
+  max-width: 460px;
+  gap: 12px;
+}
+
+.lobby-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.small-btn {
+  margin-top: 0;
+  padding: 8px 14px;
+  font-size: 0.9rem;
+  width: auto;
+}
+
+button.danger {
+  background: var(--danger);
+}
+
+button.danger:hover:not(:disabled) {
+  background: #e6485a;
+}
+
+.divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 0.85rem;
+  margin: 8px 0;
+}
+
+.divider::before,
+.divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.join-form {
+  display: flex;
+  gap: 8px;
+}
+
+.join-form input {
+  flex: 1;
+  min-width: 0;
+}
+
+.join-form button {
+  margin-top: 0;
+  padding: 0 20px;
+}
+
+.room-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.room-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 20px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+
+.room-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.small-text {
+  font-size: 0.85rem;
+}
+
+.room-main {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}

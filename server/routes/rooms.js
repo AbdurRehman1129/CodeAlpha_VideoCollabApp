@@ -1,0 +1,56 @@
+const express = require('express');
+const crypto = require('crypto');
+const Room = require('../models/Room');
+const { protect } = require('../middleware/auth');
+
+const router = express.Router();
+
+const LETTERS = 'abcdefghijklmnopqrstuvwxyz';
+const randomLetters = (n) =>
+  Array.from({ length: n }, () => LETTERS[crypto.randomInt(LETTERS.length)]).join('');
+
+// Format: abc-defg-hij
+const generateRoomId = () => `${randomLetters(3)}-${randomLetters(4)}-${randomLetters(3)}`;
+const ROOM_ID_REGEX = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
+
+const roomResponse = (room) => ({
+  roomId: room.roomId,
+  host: room.host && room.host.name ? { id: room.host._id, name: room.host.name } : room.host,
+  createdAt: room.createdAt,
+});
+
+// POST /api/rooms  -> create a room (logged-in users)
+router.post('/', protect, async (req, res, next) => {
+  try {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        const room = await Room.create({ roomId: generateRoomId(), host: req.user._id });
+        return res.status(201).json({ room: roomResponse(room) });
+      } catch (err) {
+        if (err.code !== 11000) throw err; // only retry on duplicate roomId
+      }
+    }
+    res.status(500).json({ message: 'Could not generate a room ID, please try again' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/rooms/:roomId  -> check that a room exists
+router.get('/:roomId', protect, async (req, res, next) => {
+  try {
+    const roomId = req.params.roomId.toLowerCase().trim();
+    if (!ROOM_ID_REGEX.test(roomId)) {
+      return res.status(404).json({ message: 'Room not found' });
+    }
+    const room = await Room.findOne({ roomId }).populate('host', 'name');
+    if (!room) {
+      return res.status(404).json({ message: 'Room not found' });
+    }
+    res.json({ room: roomResponse(room) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+module.exports = router;

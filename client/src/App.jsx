@@ -4,6 +4,7 @@ import PublicRoute from './components/PublicRoute.jsx';
 import Login from './pages/Login.jsx';
 import Register from './pages/Register.jsx';
 import Lobby from './pages/Lobby.jsx';
+import Room from './pages/Room.jsx';
 
 export default function App() {
   return (
@@ -13,6 +14,14 @@ export default function App() {
         element={
           <ProtectedRoute>
             <Lobby />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/room/:roomId"
+        element={
+          <ProtectedRoute>
+            <Room />
           </ProtectedRoute>
         }
       />
