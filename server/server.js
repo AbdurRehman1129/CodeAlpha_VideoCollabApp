@@ -1,10 +1,14 @@
-require('dotenv').config();
+// Use public DNS so MongoDB Atlas SRV lookups don't time out on some networks
 const dns = require('dns');
 dns.setServers(['8.8.8.8', '1.1.1.1']);
+
+require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const mongoose = require('mongoose');
 const connectDB = require('./config/db');
+
+const authRoutes = require('./routes/auth');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -22,6 +26,9 @@ app.get('/api/health', (req, res) => {
     time: new Date().toISOString(),
   });
 });
+
+// Routes
+app.use('/api/auth', authRoutes);
 
 // 404 for unknown API routes
 app.use('/api', (req, res) => {
