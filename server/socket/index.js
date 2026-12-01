@@ -1,5 +1,6 @@
 const { Server } = require('socket.io');
 const socketAuth = require('./auth');
+const registerRoomHandlers = require('./handlers/room');
 
 const initSocket = (httpServer) => {
   const io = new Server(httpServer, {
@@ -19,6 +20,8 @@ const initSocket = (httpServer) => {
     socket.on('whoami', (ack) => {
       if (typeof ack === 'function') ack(socket.user);
     });
+
+    registerRoomHandlers(io, socket);
 
     socket.on('disconnect', (reason) => {
       console.log(`Socket disconnected: ${socket.user.name} (${socket.id}) - ${reason}`);

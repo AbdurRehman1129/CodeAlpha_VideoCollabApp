@@ -1,0 +1,43 @@
+// In-memory state of who is in which room.
+// rooms: roomId -> Map(socketId -> { socketId, userId, name })
+// This lives only in server memory (fine for this project: one server instance).
+
+const MAX_USERS_PER_ROOM = 5; // mesh WebRTC works well up to about 4-5 people
+
+const rooms = new Map();
+
+const getUsers = (roomId) => {
+  const room = rooms.get(roomId);
+  return room ? Array.from(room.values()) : [];
+};
+
+const getUserCount = (roomId) => (rooms.has(roomId) ? rooms.get(roomId).size : 0);
+
+const isFull = (roomId) => getUserCount(roomId) >= MAX_USERS_PER_ROOM;
+
+const isInRoom = (roomId, socketId) => !!(rooms.get(roomId) && rooms.get(roomId).has(socketId));
+
+const addUser = (roomId, user) => {
+  if (!rooms.has(roomId)) rooms.set(roomId, new Map());
+  rooms.get(roomId).set(user.socketId, user);
+};
+
+// Returns the removed user (or null). Deletes the room entry when it becomes empty.
+const removeUser = (roomId, socketId) => {
+  const room = rooms.get(roomId);
+  if (!room) return null;
+  const user = room.get(socketId) || null;
+  room.delete(socketId);
+  if (room.size === 0) rooms.delete(roomId);
+  return user;
+};
+
+module.exports = {
+  MAX_USERS_PER_ROOM,
+  getUsers,
+  getUserCount,
+  isFull,
+  isInRoom,
+  addUser,
+  removeUser,
+};
