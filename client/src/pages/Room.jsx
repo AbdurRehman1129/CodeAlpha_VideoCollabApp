@@ -1,20 +1,27 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import api from '../api/axios.js';
+import { useAuth } from '../context/AuthContext.jsx';
+import useRoomSocket from '../hooks/useRoomSocket.js';
 
-// Placeholder room page: video, chat, etc. are added in later phases
+const initial = (name = '?') => name.trim().charAt(0).toUpperCase() || '?';
+const shortId = (id) => (id ? `#${id.slice(-4)}` : '');
+
 export default function Room() {
   const { roomId } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
 
   const [room, setRoom] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState(false);
 
+  // First check through the REST API that the room exists...
   useEffect(() => {
     setLoading(true);
     setError('');
+    setRoom(null);
     api
       .get(`/rooms/${roomId}`)
       .then((res) => setRoom(res.data.room))
@@ -22,13 +29,21 @@ export default function Room() {
       .finally(() => setLoading(false));
   }, [roomId]);
 
+  // ...then connect the socket and join (only once the room is confirmed)
+  const {
+    participants,
+    status,
+    error: socketError,
+    mySocketId,
+  } = useRoomSocket(roomId, !!room);
+
   const copyLink = async () => {
     try {
       await navigator.clipboard.writeText(window.location.href);
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
-      setError('Could not copy the link');
+      /* clipboard not available, ignore */
     }
   };
 
@@ -46,6 +61,20 @@ export default function Room() {
     );
   }
 
+  if (status === 'error') {
+    return (
+      <div className="center-screen">
+        <div className="card">
+          <h1>Cannot join this room</h1>
+          <div className="error">{socketError}</div>
+          <button onClick={() => navigate('/')}>Back to lobby</button>
+        </div>
+      </div>
+    );
+  }
+
+  const total = participants.length + 1;
+
   return (
     <div className="room-page">
       <header className="room-header">
@@ -54,6 +83,9 @@ export default function Room() {
           <span className="muted small-text"> · hosted by {room.host?.name}</span>
         </div>
         <div className="room-actions">
+          <span className={`status-pill ${status === 'joined' ? 'ok' : 'wait'}`}>
+            {status === 'joined' ? 'Connected' : 'Connecting...'}
+          </span>
           <button className="secondary small-btn" onClick={copyLink}>
             {copied ? 'Copied!' : 'Copy invite link'}
           </button>
@@ -63,9 +95,31 @@ export default function Room() {
         </div>
       </header>
 
-      <main className="room-main">
-        <p className="muted">Video call area. Coming in the next phases.</p>
-      </main>
+      <div className="room-body">
+        <main className="room-main">
+          <p className="muted">Video call area. Coming in the next phases.</p>
+        </main>
+
+        <aside className="participants-panel">
+          <h3>Participants ({total})</h3>
+          <ul className="participants-list">
+            <li className="participant">
+              <span className="avatar">{initial(user.name)}</span>
+              <span className="p-name">
+                {user.name} <em>(You)</em>
+              </span>
+              <span className="tag">{shortId(mySocketId)}</span>
+            </li>
+            {participants.map((p) => (
+              <li className="participant" key={p.socketId}>
+                <span className="avatar">{initial(p.name)}</span>
+                <span className="p-name">{p.name}</span>
+                <span className="tag">{shortId(p.socketId)}</span>
+              </li>
+            ))}
+          </ul>
+        </aside>
+      </div>
     </div>
   );
 }
