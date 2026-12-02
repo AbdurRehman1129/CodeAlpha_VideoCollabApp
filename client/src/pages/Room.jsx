@@ -4,7 +4,7 @@ import api from '../api/axios.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import useRoomSocket from '../hooks/useRoomSocket.js';
 import useMedia from '../hooks/useMedia.js';
-import useWebRTC from '../hooks/useWebRTC.js';
+import usePeers from '../hooks/usePeers.js';
 import VideoTile from '../components/VideoTile.jsx';
 import Controls from '../components/Controls.jsx';
 import { describeConnectionState, isBusyState } from '../lib/webrtc.js';
@@ -54,16 +54,14 @@ export default function Room() {
   const mediaSettled = !mediaLoading && (!!localStream || !!mediaError);
   const socketEnabled = !!room && mediaSettled;
 
-  // useWebRTC must come BEFORE useRoomSocket (its listeners must exist before we join)
-  const { remoteStreams, peerStates } = useWebRTC(localStream, socketEnabled);
+  // usePeers must come BEFORE useRoomSocket (its listeners must exist before we join)
+  const { peers } = usePeers(localStream, socketEnabled);
   const {
     participants,
     status,
     error: socketError,
     mySocketId,
   } = useRoomSocket(roomId, socketEnabled);
-
-  const nameOf = (socketId) => participants.find((p) => p.socketId === socketId)?.name || 'Guest';
 
   const copyLink = async () => {
     try {
@@ -144,15 +142,17 @@ export default function Room() {
                   micOn={micOn}
                   cameraOn={cameraOn}
                 />
-                {Object.entries(remoteStreams).map(([socketId, stream]) => (
-                  <VideoTile
-                    key={socketId}
-                    stream={stream}
-                    name={nameOf(socketId)}
-                    status={describeConnectionState(peerStates[socketId])}
-                    busy={isBusyState(peerStates[socketId])}
-                  />
-                ))}
+                {peers
+                  .filter((p) => p.stream)
+                  .map((p) => (
+                    <VideoTile
+                      key={p.socketId}
+                      stream={p.stream}
+                      name={p.name}
+                      status={describeConnectionState(p.state)}
+                      busy={isBusyState(p.state)}
+                    />
+                  ))}
               </div>
 
               <Controls

@@ -1,0 +1,326 @@
+import { createPeerConnection, toPlainSdp } from './webrtc.js';
+
+const MAX_RETRIES = 3; // how many times we re-dial a broken connection
+const CONNECT_TIMEOUT_MS = 15000; // a call must connect within this time
+const DISCONNECT_GRACE_MS = 5000; // 'disconnected' often heals itself, wait a bit first
+const FAILED_RETRY_DELAY_MS = 1000;
+
+// PeerManager owns ALL the WebRTC connections of one person in one room: one
+// RTCPeerConnection per remote user, stored in a Map keyed by their socketId.
+// It is plain JavaScript (no React), and tells the UI about changes through onChange(peers).
+//
+// Rule: the person who JOINS LATER calls everyone who is already in the room.
+//   joiner  -> 'existing-users' -> createOffer  -> 'offer'  -> existing user
+//   existing user               -> createAnswer -> 'answer' -> joiner
+// Both sides then trickle their network addresses as 'ice-candidate' events.
+// Only the CALLER re-dials a broken connection, so two offers never cross.
+//
+// onChange receives an array of:
+//   { socketId, userId, name, stream, state, isCaller }
+export default class PeerManager {
+  constructor({ socket, getLocalStream, onChange }) {
+    this.socket = socket;
+    this.getLocalStream = getLocalStream;
+    this.onChange = onChange;
+    this.active = true;
+
+    this.peers = new Map(); // socketId -> { id, pc, stream, state, isCaller }
+    this.users = new Map(); // socketId -> { socketId, userId, name } (who is in the room)
+    this.pending = new Map(); // socketId -> ICE candidates that arrived too early
+    this.timers = new Map(); // socketId -> timeout (connect deadline / grace period)
+    this.attempts = new Map(); // socketId -> number of re-dials so far
+
+    this.handlers = {
+      'existing-users': (users) => this.onExistingUsers(users),
+      'user-joined': (user) => this.onUserJoined(user),
+      'user-left': (user) => this.onUserLeft(user),
+      offer: (payload) => this.handleOffer(payload),
+      answer: (payload) => this.handleAnswer(payload),
+      'ice-candidate': (payload) => this.handleIceCandidate(payload),
+      // after a reconnect we join the room again and call everyone again
+      disconnect: () => this.onSocketDisconnect(),
+    };
+    Object.entries(this.handlers).forEach(([event, fn]) => socket.on(event, fn));
+  }
+
+  // ---------- public ----------
+
+  snapshot() {
+    return Array.from(this.peers.values()).map((p) => {
+      const user = this.users.get(p.id);
+      return {
+        socketId: p.id,
+        userId: user ? user.userId : null,
+        name: user ? user.name : 'Guest',
+        stream: p.stream,
+        state: p.state,
+        isCaller: p.isCaller,
+      };
+    });
+  }
+
+  destroy() {
+    this.active = false; // no more UI updates from here on
+    Object.entries(this.handlers).forEach(([event, fn]) => this.socket.off(event, fn));
+    this.closeAll();
+    this.pending.clear();
+    this.users.clear();
+  }
+
+  // ---------- socket events ----------
+
+  onExistingUsers(users) {
+    users.forEach((u) => this.users.set(u.socketId, u));
+    users.forEach((u) => this.callPeer(u.socketId));
+  }
+
+  onUserJoined(user) {
+    this.users.set(user.socketId, user); // they will send us an offer, remember their name
+    this.emit();
+  }
+
+  onUserLeft(user) {
+    this.users.delete(user.socketId);
+    this.forgetPeer(user.socketId);
+  }
+
+  onSocketDisconnect() {
+    this.closeAll();
+    this.users.clear();
+  }
+
+  // ---------- state helpers ----------
+
+  emit() {
+    if (this.active) this.onChange(this.snapshot());
+  }
+
+  setState(id, state) {
+    const entry = this.peers.get(id);
+    if (!entry || entry.state === state) return;
+    entry.state = state;
+    this.emit();
+  }
+
+  clearTimer(id) {
+    const t = this.timers.get(id);
+    if (t) clearTimeout(t);
+    this.timers.delete(id);
+  }
+
+  setTimer(id, ms, fn) {
+    this.clearTimer(id);
+    this.timers.set(id, setTimeout(fn, ms));
+  }
+
+  removePeer(id) {
+    this.clearTimer(id);
+    this.pending.delete(id);
+    const entry = this.peers.get(id);
+    if (entry) {
+      entry.pc.ontrack = null;
+      entry.pc.onicecandidate = null;
+      entry.pc.onconnectionstatechange = null;
+      entry.pc.close();
+      this.peers.delete(id);
+    }
+    this.emit();
+  }
+
+  // Remove a peer for good (they left): also forget the retry counter
+  forgetPeer(id) {
+    this.attempts.delete(id);
+    this.removePeer(id);
+  }
+
+  closeAll() {
+    Array.from(this.peers.keys()).forEach((id) => this.forgetPeer(id));
+    this.attempts.clear();
+  }
+
+  // ---------- one RTCPeerConnection per remote user ----------
+
+  createPeer(id, isCaller) {
+    const pc = createPeerConnection();
+    const entry = { id, pc, stream: null, state: 'new', isCaller };
+    this.peers.set(id, entry);
+    this.emit();
+
+    // Give the connection a deadline
+    this.setTimer(id, CONNECT_TIMEOUT_MS, () => {
+      if (this.peers.get(id) === entry && pc.connectionState !== 'connected') {
+        console.warn(`[webrtc] ${id}: not connected after ${CONNECT_TIMEOUT_MS / 1000}s`);
+        this.recoverPeer(id);
+      }
+    });
+
+    // Send my camera/mic to this person
+    const stream = this.getLocalStream();
+    if (stream) stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+
+    // Their camera/mic arrives here (once for audio, once for video, same MediaStream)
+    pc.ontrack = (event) => {
+      const remoteStream = event.streams[0];
+      if (!this.active || this.peers.get(id) !== entry || !remoteStream) return;
+      entry.stream = remoteStream;
+      this.emit();
+    };
+
+    // Send each network address the browser finds to the other person (trickle ICE)
+    pc.onicecandidate = (event) => {
+      if (!this.active || this.peers.get(id) !== entry || !event.candidate) return;
+      this.socket.emit('ice-candidate', { to: id, candidate: event.candidate.toJSON() });
+    };
+
+    pc.onconnectionstatechange = () => {
+      const state = pc.connectionState;
+      console.log(`[webrtc] ${id}: ${state}`);
+      if (!this.active || this.peers.get(id) !== entry) return;
+      this.setState(id, state);
+
+      if (state === 'connected') {
+        this.clearTimer(id);
+        this.attempts.delete(id); // healthy again
+        this.logSelectedPath(pc, id);
+      } else if (state === 'disconnected') {
+        // Often temporary (Wi-Fi hiccup). Give it a few seconds before re-dialling.
+        this.setTimer(id, DISCONNECT_GRACE_MS, () => this.recoverPeer(id));
+      } else if (state === 'failed') {
+        this.setTimer(id, FAILED_RETRY_DELAY_MS, () => this.recoverPeer(id));
+      }
+    };
+
+    return entry;
+  }
+
+  // Re-dial a connection that failed or never connected. Only the caller does this.
+  recoverPeer(id) {
+    const entry = this.peers.get(id);
+    if (!this.active || !entry || !entry.isCaller || entry.pc.connectionState === 'connected') {
+      return;
+    }
+    const n = (this.attempts.get(id) || 0) + 1;
+    if (n > MAX_RETRIES) {
+      console.warn(`[webrtc] ${id}: giving up after ${MAX_RETRIES} attempts`);
+      this.setState(id, 'failed');
+      return;
+    }
+    this.attempts.set(id, n);
+    console.warn(`[webrtc] ${id}: re-dialling (attempt ${n}/${MAX_RETRIES})`);
+    this.removePeer(id);
+    this.callPeer(id);
+  }
+
+  // Which network path did the browser pick? host = same network, srflx = through STUN,
+  // relay = through a TURN server.
+  async logSelectedPath(pc, id) {
+    try {
+      const stats = await pc.getStats();
+      let pair = null;
+      stats.forEach((r) => {
+        if (r.type === 'transport' && r.selectedCandidatePairId) {
+          pair = stats.get(r.selectedCandidatePairId);
+        }
+      });
+      if (!pair) {
+        stats.forEach((r) => {
+          if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') pair = r;
+        });
+      }
+      if (pair) {
+        const local = stats.get(pair.localCandidateId);
+        const remote = stats.get(pair.remoteCandidateId);
+        console.log(
+          `[webrtc] ${id}: media path ${local && local.candidateType} <-> ${remote && remote.candidateType}`
+        );
+      }
+    } catch {
+      /* stats are only for debugging */
+    }
+  }
+
+  // ---------- signaling ----------
+
+  // I joined later (or I am re-dialling): send an offer
+  async callPeer(id) {
+    if (!this.active || this.peers.has(id)) return;
+    const entry = this.createPeer(id, true);
+    const { pc } = entry;
+    try {
+      if (!this.getLocalStream()) {
+        // No camera/mic available: still receive their video and audio
+        pc.addTransceiver('audio', { direction: 'recvonly' });
+        pc.addTransceiver('video', { direction: 'recvonly' });
+      }
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      if (!this.active || this.peers.get(id) !== entry) return; // left in the meantime
+      this.socket.emit('offer', { to: id, sdp: toPlainSdp(pc.localDescription) });
+    } catch (err) {
+      console.error('[webrtc] callPeer failed:', err);
+      if (this.peers.get(id) === entry) this.removePeer(id);
+    }
+  }
+
+  // Someone who joined after me (or who is re-dialling) sent an offer
+  async handleOffer({ from, sdp }) {
+    const existing = this.peers.get(from);
+    if (existing && existing.isCaller) return; // I am the caller for this person, ignore
+    if (existing) this.removePeer(from); // stale connection, start clean
+
+    const entry = this.createPeer(from, false);
+    const { pc } = entry;
+    try {
+      await pc.setRemoteDescription(sdp);
+      await this.flushCandidates(from, pc);
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      if (!this.active || this.peers.get(from) !== entry) return;
+      this.socket.emit('answer', { to: from, sdp: toPlainSdp(pc.localDescription) });
+    } catch (err) {
+      console.error('[webrtc] handleOffer failed:', err);
+      if (this.peers.get(from) === entry) this.removePeer(from);
+    }
+  }
+
+  // The person I called answered
+  async handleAnswer({ from, sdp }) {
+    const entry = this.peers.get(from);
+    if (!entry || entry.pc.signalingState !== 'have-local-offer') return;
+    try {
+      await entry.pc.setRemoteDescription(sdp);
+      await this.flushCandidates(from, entry.pc);
+    } catch (err) {
+      console.error('[webrtc] handleAnswer failed:', err);
+      if (this.peers.get(from) === entry) this.removePeer(from);
+    }
+  }
+
+  async handleIceCandidate({ from, candidate }) {
+    const entry = this.peers.get(from);
+    if (entry && entry.pc.remoteDescription) {
+      try {
+        await entry.pc.addIceCandidate(candidate);
+      } catch (err) {
+        console.warn('[webrtc] addIceCandidate failed:', err.message);
+      }
+    } else {
+      // Remote description not set yet: keep it for later
+      const list = this.pending.get(from) || [];
+      if (list.length < 100) list.push(candidate);
+      this.pending.set(from, list);
+    }
+  }
+
+  async flushCandidates(id, pc) {
+    const list = this.pending.get(id) || [];
+    this.pending.delete(id);
+    for (const candidate of list) {
+      try {
+        await pc.addIceCandidate(candidate);
+      } catch (err) {
+        console.warn('[webrtc] addIceCandidate (queued) failed:', err.message);
+      }
+    }
+  }
+}
