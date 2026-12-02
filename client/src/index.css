@@ -393,3 +393,62 @@ button.danger:hover:not(:disabled) {
   border-radius: 8px;
   font-size: 0.9rem;
 }
+
+/* ---------- Phase 9: controls ---------- */
+.controls-bar {
+  display: flex;
+  justify-content: center;
+  gap: 14px;
+}
+
+.ctrl-btn {
+  margin-top: 0;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #262d3b;
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+.ctrl-btn:hover:not(:disabled) {
+  background: #313a4c;
+}
+
+.ctrl-btn.off {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+
+.ctrl-btn.off:hover:not(:disabled) {
+  background: #e6485a;
+}
+
+.ctrl-btn.leave {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+
+.ctrl-btn.leave:hover:not(:disabled) {
+  background: #e6485a;
+}
+
+.muted-badge {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--danger);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}

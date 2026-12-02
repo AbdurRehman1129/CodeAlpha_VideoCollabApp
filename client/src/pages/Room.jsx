@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import useRoomSocket from '../hooks/useRoomSocket.js';
 import useMedia from '../hooks/useMedia.js';
 import VideoTile from '../components/VideoTile.jsx';
+import Controls from '../components/Controls.jsx';
 
 const initial = (name = '?') => name.trim().charAt(0).toUpperCase() || '?';
 const shortId = (id) => (id ? `#${id.slice(-4)}` : '');
@@ -46,6 +47,12 @@ export default function Room() {
     warning: mediaWarning,
     loading: mediaLoading,
     retry: retryMedia,
+    micOn,
+    cameraOn,
+    toggleMic,
+    toggleCamera,
+    hasAudio,
+    hasVideo,
   } = useMedia(!!room);
 
   const copyLink = async () => {
@@ -100,9 +107,6 @@ export default function Room() {
           <button className="secondary small-btn" onClick={copyLink}>
             {copied ? 'Copied!' : 'Copy invite link'}
           </button>
-          <button className="danger small-btn" onClick={() => navigate('/')}>
-            Leave
-          </button>
         </div>
       </header>
 
@@ -121,7 +125,22 @@ export default function Room() {
           {!mediaError && localStream && (
             <div className="local-wrap">
               {mediaWarning && <div className="warning">{mediaWarning}</div>}
-              <VideoTile stream={localStream} name={user.name} isLocal />
+              <VideoTile
+                stream={localStream}
+                name={user.name}
+                isLocal
+                micOn={micOn}
+                cameraOn={cameraOn}
+              />
+              <Controls
+                micOn={micOn}
+                cameraOn={cameraOn}
+                hasAudio={hasAudio}
+                hasVideo={hasVideo}
+                onToggleMic={toggleMic}
+                onToggleCamera={toggleCamera}
+                onLeave={() => navigate('/')}
+              />
             </div>
           )}
         </main>

@@ -33,8 +33,22 @@ export default function useMedia(enabled = true) {
   const [warning, setWarning] = useState('');
   const [loading, setLoading] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [micOn, setMicOn] = useState(true);
+  const [cameraOn, setCameraOn] = useState(true);
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  const toggleMic = useCallback(() => setMicOn((on) => !on), []);
+  const toggleCamera = useCallback(() => setCameraOn((on) => !on), []);
+
+  // Apply the on/off state to the real tracks. A disabled track sends silence / black
+  // frames but stays connected, so turning it back on is instant (no renegotiation).
+  useEffect(() => {
+    if (stream) stream.getAudioTracks().forEach((t) => (t.enabled = micOn));
+  }, [stream, micOn]);
+
+  useEffect(() => {
+    if (stream) stream.getVideoTracks().forEach((t) => (t.enabled = cameraOn));
+  }, [stream, cameraOn]);
 
   useEffect(() => {
     if (!enabled) return undefined;
@@ -82,6 +96,8 @@ export default function useMedia(enabled = true) {
           return;
         }
         acquired = s;
+        setMicOn(true);
+        setCameraOn(true);
         setStream(s);
       } catch (err) {
         if (!cancelled) setError(friendlyError(err));
@@ -99,5 +115,20 @@ export default function useMedia(enabled = true) {
     };
   }, [enabled, attempt]);
 
-  return { stream, error, warning, loading, retry };
+  const hasAudio = !!stream && stream.getAudioTracks().length > 0;
+  const hasVideo = !!stream && stream.getVideoTracks().length > 0;
+
+  return {
+    stream,
+    error,
+    warning,
+    loading,
+    retry,
+    micOn,
+    cameraOn,
+    toggleMic,
+    toggleCamera,
+    hasAudio,
+    hasVideo,
+  };
 }
