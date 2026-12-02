@@ -12,3 +12,17 @@ export const createPeerConnection = () => new RTCPeerConnection({ iceServers: IC
 
 // Plain object that is safe to send through Socket.io
 export const toPlainSdp = (description) => ({ type: description.type, sdp: description.sdp });
+
+// Friendly text for RTCPeerConnection.connectionState
+export const describeConnectionState = (state) =>
+  ({
+    new: 'Starting...',
+    connecting: 'Connecting...',
+    connected: 'Connected',
+    disconnected: 'Reconnecting...',
+    failed: 'Connection failed',
+    closed: 'Closed',
+  })[state] || '';
+
+// States where we should show a "connecting" overlay on the tile
+export const isBusyState = (state) => ['new', 'connecting', 'disconnected'].includes(state);

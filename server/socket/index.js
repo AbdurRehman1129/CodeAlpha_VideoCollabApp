@@ -5,6 +5,10 @@ const registerSignalingHandlers = require('./handlers/signaling');
 
 const initSocket = (httpServer) => {
   const io = new Server(httpServer, {
+    // Detect dead connections faster (default is about 45s), so ghost participants
+    // disappear quickly after a network drop.
+    pingInterval: 10000,
+    pingTimeout: 8000,
     cors: {
       origin: process.env.CLIENT_URL || 'http://localhost:5173',
       credentials: true,

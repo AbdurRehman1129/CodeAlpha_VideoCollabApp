@@ -7,6 +7,7 @@ import useMedia from '../hooks/useMedia.js';
 import useWebRTC from '../hooks/useWebRTC.js';
 import VideoTile from '../components/VideoTile.jsx';
 import Controls from '../components/Controls.jsx';
+import { describeConnectionState, isBusyState } from '../lib/webrtc.js';
 
 const initial = (name = '?') => name.trim().charAt(0).toUpperCase() || '?';
 const shortId = (id) => (id ? `#${id.slice(-4)}` : '');
@@ -148,7 +149,8 @@ export default function Room() {
                     key={socketId}
                     stream={stream}
                     name={nameOf(socketId)}
-                    status={peerStates[socketId]}
+                    status={describeConnectionState(peerStates[socketId])}
+                    busy={isBusyState(peerStates[socketId])}
                   />
                 ))}
               </div>

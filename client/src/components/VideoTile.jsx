@@ -7,6 +7,7 @@ const initial = (name = '?') => name.trim().charAt(0).toUpperCase() || '?';
 // Shows one person's video.
 // isLocal = my own preview (muted + mirrored + mic meter).
 // status  = optional text for remote tiles, e.g. the connection state.
+// busy    = show a "connecting" overlay (remote tile that is not connected yet).
 export default function VideoTile({
   stream,
   name,
@@ -14,6 +15,7 @@ export default function VideoTile({
   micOn = true,
   cameraOn = true,
   status = '',
+  busy = false,
 }) {
   const videoRef = useRef(null);
   const [blocked, setBlocked] = useState(false); // browser refused to autoplay with sound
@@ -66,6 +68,13 @@ export default function VideoTile({
       {isLocal && hasAudio && micOn && (
         <div className="mic-meter" title="Microphone level">
           <div className="mic-meter-fill" style={{ width: `${level}%` }} />
+        </div>
+      )}
+
+      {busy && (
+        <div className="tile-busy">
+          <span className="spinner" />
+          <span>{status}</span>
         </div>
       )}
 
