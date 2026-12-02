@@ -1,13 +1,22 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import useAudioLevel from '../hooks/useAudioLevel.js';
 import { MicOffIcon } from './icons.jsx';
 
 const initial = (name = '?') => name.trim().charAt(0).toUpperCase() || '?';
 
-// Shows one person's video. isLocal = my own preview (muted + mirrored + mic meter).
-// micOn / cameraOn control the muted badge and the "camera off" avatar.
-export default function VideoTile({ stream, name, isLocal = false, micOn = true, cameraOn = true }) {
+// Shows one person's video.
+// isLocal = my own preview (muted + mirrored + mic meter).
+// status  = optional text for remote tiles, e.g. the connection state.
+export default function VideoTile({
+  stream,
+  name,
+  isLocal = false,
+  micOn = true,
+  cameraOn = true,
+  status = '',
+}) {
   const videoRef = useRef(null);
+  const [blocked, setBlocked] = useState(false); // browser refused to autoplay with sound
 
   const hasVideoTrack = !!stream && stream.getVideoTracks().length > 0;
   const hasAudio = !!stream && stream.getAudioTracks().length > 0;
@@ -15,8 +24,20 @@ export default function VideoTile({ stream, name, isLocal = false, micOn = true,
   const level = useAudioLevel(isLocal ? stream : null);
 
   useEffect(() => {
-    if (videoRef.current) videoRef.current.srcObject = stream || null;
-  }, [stream]);
+    const video = videoRef.current;
+    if (!video) return;
+    video.srcObject = stream || null;
+    setBlocked(false);
+    if (stream && !isLocal) {
+      const p = video.play();
+      if (p && p.catch) p.catch(() => setBlocked(true));
+    }
+  }, [stream, isLocal]);
+
+  const playNow = () => {
+    const video = videoRef.current;
+    if (video) video.play().then(() => setBlocked(false)).catch(() => {});
+  };
 
   return (
     <div className="video-tile">
@@ -33,6 +54,7 @@ export default function VideoTile({ stream, name, isLocal = false, micOn = true,
       <div className="tile-label">
         {name}
         {isLocal && ' (You)'}
+        {status && <span className="tile-status"> · {status}</span>}
       </div>
 
       {!micOn && (
@@ -45,6 +67,12 @@ export default function VideoTile({ stream, name, isLocal = false, micOn = true,
         <div className="mic-meter" title="Microphone level">
           <div className="mic-meter-fill" style={{ width: `${level}%` }} />
         </div>
+      )}
+
+      {blocked && (
+        <button className="play-overlay" onClick={playNow}>
+          Click to play
+        </button>
       )}
     </div>
   );

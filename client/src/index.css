@@ -452,3 +452,27 @@ button.danger:hover:not(:disabled) {
   align-items: center;
   justify-content: center;
 }
+
+/* ---------- Phase 10: remote videos ---------- */
+.local-wrap {
+  max-width: 1000px;
+}
+
+.video-area {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 12px;
+}
+
+.tile-status {
+  color: var(--muted);
+}
+
+.play-overlay {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  border-radius: 0;
+  background: rgba(0, 0, 0, 0.6);
+  font-size: 1.1rem;
+}

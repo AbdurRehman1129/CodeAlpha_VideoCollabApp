@@ -4,6 +4,7 @@ import api from '../api/axios.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import useRoomSocket from '../hooks/useRoomSocket.js';
 import useMedia from '../hooks/useMedia.js';
+import useWebRTC from '../hooks/useWebRTC.js';
 import VideoTile from '../components/VideoTile.jsx';
 import Controls from '../components/Controls.jsx';
 
@@ -20,7 +21,7 @@ export default function Room() {
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState(false);
 
-  // First check through the REST API that the room exists...
+  // 1) Check through the REST API that the room exists
   useEffect(() => {
     setLoading(true);
     setError('');
@@ -32,15 +33,7 @@ export default function Room() {
       .finally(() => setLoading(false));
   }, [roomId]);
 
-  // ...then connect the socket and join (only once the room is confirmed)
-  const {
-    participants,
-    status,
-    error: socketError,
-    mySocketId,
-  } = useRoomSocket(roomId, !!room);
-
-  // ...and ask for the camera and microphone
+  // 2) Get the camera and microphone
   const {
     stream: localStream,
     error: mediaError,
@@ -54,6 +47,22 @@ export default function Room() {
     hasAudio,
     hasVideo,
   } = useMedia(!!room);
+
+  // 3) Join the room only after the camera/mic question is settled (stream ready, or failed),
+  //    so our tracks exist before any WebRTC offer/answer is created.
+  const mediaSettled = !mediaLoading && (!!localStream || !!mediaError);
+  const socketEnabled = !!room && mediaSettled;
+
+  // useWebRTC must come BEFORE useRoomSocket (its listeners must exist before we join)
+  const { remoteStreams, peerStates } = useWebRTC(localStream, socketEnabled);
+  const {
+    participants,
+    status,
+    error: socketError,
+    mySocketId,
+  } = useRoomSocket(roomId, socketEnabled);
+
+  const nameOf = (socketId) => participants.find((p) => p.socketId === socketId)?.name || 'Guest';
 
   const copyLink = async () => {
     try {
@@ -125,13 +134,25 @@ export default function Room() {
           {!mediaError && localStream && (
             <div className="local-wrap">
               {mediaWarning && <div className="warning">{mediaWarning}</div>}
-              <VideoTile
-                stream={localStream}
-                name={user.name}
-                isLocal
-                micOn={micOn}
-                cameraOn={cameraOn}
-              />
+
+              <div className="video-area">
+                <VideoTile
+                  stream={localStream}
+                  name={user.name}
+                  isLocal
+                  micOn={micOn}
+                  cameraOn={cameraOn}
+                />
+                {Object.entries(remoteStreams).map(([socketId, stream]) => (
+                  <VideoTile
+                    key={socketId}
+                    stream={stream}
+                    name={nameOf(socketId)}
+                    status={peerStates[socketId]}
+                  />
+                ))}
+              </div>
+
               <Controls
                 micOn={micOn}
                 cameraOn={cameraOn}
