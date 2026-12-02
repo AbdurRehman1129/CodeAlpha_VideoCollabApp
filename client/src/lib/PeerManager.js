@@ -5,6 +5,10 @@ const CONNECT_TIMEOUT_MS = 15000; // a call must connect within this time
 const DISCONNECT_GRACE_MS = 5000; // 'disconnected' often heals itself, wait a bit first
 const FAILED_RETRY_DELAY_MS = 1000;
 
+// In a mesh you upload your video once PER PERSON, so the more people in the room, the
+// less bitrate each connection gets (bits per second, by number of connections).
+const VIDEO_BITRATE_BY_PEERS = { 1: 1500000, 2: 900000, 3: 600000, 4: 400000 };
+
 // PeerManager owns ALL the WebRTC connections of one person in one room: one
 // RTCPeerConnection per remote user, stored in a Map keyed by their socketId.
 // It is plain JavaScript (no React), and tells the UI about changes through onChange(peers).
@@ -123,6 +127,7 @@ export default class PeerManager {
       entry.pc.onconnectionstatechange = null;
       entry.pc.close();
       this.peers.delete(id);
+      this.applyBandwidthLimits(); // fewer people now, each connection may use more
     }
     this.emit();
   }
@@ -182,6 +187,7 @@ export default class PeerManager {
         this.clearTimer(id);
         this.attempts.delete(id); // healthy again
         this.logSelectedPath(pc, id);
+        this.applyBandwidthLimits();
       } else if (state === 'disconnected') {
         // Often temporary (Wi-Fi hiccup). Give it a few seconds before re-dialling.
         this.setTimer(id, DISCONNECT_GRACE_MS, () => this.recoverPeer(id));
@@ -209,6 +215,31 @@ export default class PeerManager {
     console.warn(`[webrtc] ${id}: re-dialling (attempt ${n}/${MAX_RETRIES})`);
     this.removePeer(id);
     this.callPeer(id);
+  }
+
+  // Cap the video upload of every connection according to how many people are in the call
+  applyBandwidthLimits() {
+    const count = this.peers.size;
+    if (count === 0) return;
+    const maxBitrate = VIDEO_BITRATE_BY_PEERS[Math.min(count, 4)];
+
+    this.peers.forEach(({ pc }) => {
+      if (typeof pc.getSenders !== 'function') return;
+      pc.getSenders().forEach((sender) => {
+        if (!sender.track || sender.track.kind !== 'video') return;
+        try {
+          const params = sender.getParameters();
+          if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
+          if (params.encodings[0].maxBitrate === maxBitrate) return;
+          params.encodings[0].maxBitrate = maxBitrate;
+          sender.setParameters(params).catch((err) => {
+            console.warn('[webrtc] setParameters failed:', err.message);
+          });
+        } catch (err) {
+          console.warn('[webrtc] could not limit bitrate:', err.message);
+        }
+      });
+    });
   }
 
   // Which network path did the browser pick? host = same network, srflx = through STUN,

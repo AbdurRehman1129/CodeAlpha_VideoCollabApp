@@ -101,6 +101,13 @@ export default function Room() {
 
   const total = participants.length + 1;
 
+  // Two tabs logged into the same account have the same name: add a short id to tell them apart
+  const nameCounts = {};
+  [user.name, ...peers.map((p) => p.name)].forEach((n) => {
+    nameCounts[n] = (nameCounts[n] || 0) + 1;
+  });
+  const tileName = (p) => (nameCounts[p.name] > 1 ? `${p.name} ${shortId(p.socketId)}` : p.name);
+
   return (
     <div className="room-page">
       <header className="room-header">
@@ -148,7 +155,7 @@ export default function Room() {
                     <VideoTile
                       key={p.socketId}
                       stream={p.stream}
-                      name={p.name}
+                      name={tileName(p)}
                       status={describeConnectionState(p.state)}
                       busy={isBusyState(p.state)}
                     />
