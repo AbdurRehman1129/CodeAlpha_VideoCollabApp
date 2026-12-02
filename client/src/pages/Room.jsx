@@ -3,6 +3,8 @@ import { useNavigate, useParams } from 'react-router-dom';
 import api from '../api/axios.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import useRoomSocket from '../hooks/useRoomSocket.js';
+import useMedia from '../hooks/useMedia.js';
+import VideoTile from '../components/VideoTile.jsx';
 
 const initial = (name = '?') => name.trim().charAt(0).toUpperCase() || '?';
 const shortId = (id) => (id ? `#${id.slice(-4)}` : '');
@@ -36,6 +38,15 @@ export default function Room() {
     error: socketError,
     mySocketId,
   } = useRoomSocket(roomId, !!room);
+
+  // ...and ask for the camera and microphone
+  const {
+    stream: localStream,
+    error: mediaError,
+    warning: mediaWarning,
+    loading: mediaLoading,
+    retry: retryMedia,
+  } = useMedia(!!room);
 
   const copyLink = async () => {
     try {
@@ -97,7 +108,22 @@ export default function Room() {
 
       <div className="room-body">
         <main className="room-main">
-          <p className="muted">Video call area. Coming in the next phases.</p>
+          {mediaLoading && <p className="muted">Requesting camera and microphone...</p>}
+
+          {mediaError && (
+            <div className="card media-error">
+              <h1>Camera / microphone problem</h1>
+              <div className="error">{mediaError}</div>
+              <button onClick={retryMedia}>Try again</button>
+            </div>
+          )}
+
+          {!mediaError && localStream && (
+            <div className="local-wrap">
+              {mediaWarning && <div className="warning">{mediaWarning}</div>}
+              <VideoTile stream={localStream} name={user.name} isLocal />
+            </div>
+          )}
         </main>
 
         <aside className="participants-panel">
