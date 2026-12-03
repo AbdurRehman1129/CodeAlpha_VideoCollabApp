@@ -5,19 +5,23 @@ import {
   VideoOffIcon,
   VolumeIcon,
   VolumeOffIcon,
+  ScreenShareIcon,
   LeaveIcon,
 } from './icons.jsx';
 
-// Bottom control bar: mic, camera, speaker, leave
+// Bottom control bar: mic, camera, speaker, screen share (laptops only), leave
 export default function Controls({
   micOn,
   cameraOn,
   speakerOn,
   hasAudio,
   hasVideo,
+  showShare = false,
+  sharing = false,
   onToggleMic,
   onToggleCamera,
   onToggleSpeaker,
+  onToggleShare,
   onLeave,
 }) {
   return (
@@ -50,6 +54,24 @@ export default function Controls({
       >
         {speakerOn ? <VolumeIcon /> : <VolumeOffIcon />}
       </button>
+
+      {showShare && (
+        <button
+          className={`ctrl-btn ${sharing ? 'active' : ''}`}
+          onClick={onToggleShare}
+          disabled={!hasVideo}
+          title={
+            !hasVideo
+              ? 'Screen sharing needs a camera connection'
+              : sharing
+                ? 'Stop sharing your screen'
+                : 'Share your screen'
+          }
+          aria-label={sharing ? 'Stop sharing your screen' : 'Share your screen'}
+        >
+          <ScreenShareIcon />
+        </button>
+      )}
 
       <button
         className="ctrl-btn leave"

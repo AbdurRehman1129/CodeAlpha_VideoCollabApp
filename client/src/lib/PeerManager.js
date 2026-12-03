@@ -20,13 +20,14 @@ const VIDEO_BITRATE_BY_PEERS = { 1: 1500000, 2: 900000, 3: 600000, 4: 400000 };
 // Only the CALLER re-dials a broken connection, so two offers never cross.
 //
 // onChange receives an array of:
-//   { socketId, userId, name, micOn, cameraOn, stream, state, isCaller }
+//   { socketId, userId, name, micOn, cameraOn, sharing, stream, state, isCaller }
 export default class PeerManager {
   constructor({ socket, getLocalStream, onChange }) {
     this.socket = socket;
     this.getLocalStream = getLocalStream;
     this.onChange = onChange;
     this.active = true;
+    this.screenTrack = null; // while sharing my screen: the track sent instead of the camera
 
     this.peers = new Map(); // socketId -> { id, pc, stream, state, isCaller }
     this.users = new Map(); // socketId -> { socketId, userId, name } (who is in the room)
@@ -59,6 +60,7 @@ export default class PeerManager {
         name: user ? user.name : 'Guest',
         micOn: user ? user.micOn !== false : true,
         cameraOn: user ? user.cameraOn !== false : true,
+        sharing: user ? user.sharing === true : false,
         stream: p.stream,
         state: p.state,
         isCaller: p.isCaller,
@@ -92,10 +94,10 @@ export default class PeerManager {
   }
 
   // Someone turned their microphone / camera on or off
-  onMediaState({ socketId, micOn, cameraOn }) {
+  onMediaState({ socketId, micOn, cameraOn, sharing }) {
     const user = this.users.get(socketId);
     if (!user) return;
-    this.users.set(socketId, { ...user, micOn, cameraOn });
+    this.users.set(socketId, { ...user, micOn, cameraOn, sharing: sharing === true });
     this.emit();
   }
 
@@ -172,8 +174,14 @@ export default class PeerManager {
     });
 
     // Send my camera/mic to this person
+    // (if I am sharing my screen right now, newcomers get the screen instead of the camera)
     const stream = this.getLocalStream();
-    if (stream) stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+    if (stream) {
+      stream.getTracks().forEach((track) => {
+        const outgoing = track.kind === 'video' && this.screenTrack ? this.screenTrack : track;
+        pc.addTrack(outgoing, stream);
+      });
+    }
 
     // Their camera/mic arrives here (once for audio, once for video, same MediaStream)
     pc.ontrack = (event) => {
@@ -227,6 +235,28 @@ export default class PeerManager {
     console.warn(`[webrtc] ${id}: re-dialling (attempt ${n}/${MAX_RETRIES})`);
     this.removePeer(id);
     this.callPeer(id);
+  }
+
+  // Send a different video to everybody: the screen (pass its track), or back to the
+  // camera (pass null). replaceTrack swaps the picture without any new negotiation.
+  async setOutgoingVideo(track) {
+    this.screenTrack = track || null;
+    const stream = this.getLocalStream();
+    const camera = stream ? stream.getVideoTracks()[0] || null : null;
+    const next = track || camera;
+
+    await Promise.all(
+      Array.from(this.peers.entries()).map(async ([id, { pc }]) => {
+        const sender = pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+        if (!sender) return; // this connection has no video to replace (no camera)
+        try {
+          await sender.replaceTrack(next);
+        } catch (err) {
+          console.warn(`[webrtc] ${id}: replaceTrack failed:`, err.message);
+        }
+      })
+    );
+    this.applyBandwidthLimits();
   }
 
   // Cap the video upload of every connection according to how many people are in the call

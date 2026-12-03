@@ -678,3 +678,20 @@ button.danger:hover:not(:disabled) {
     display: none; /* the Connecting overlay on tiles is enough on a small screen */
   }
 }
+
+/* ---------- Phase 18: screen sharing ---------- */
+.ctrl-btn.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+.ctrl-btn.active:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+
+/* a shared screen must not be cropped */
+.video-tile video.contain {
+  object-fit: contain;
+  background: #000;
+}

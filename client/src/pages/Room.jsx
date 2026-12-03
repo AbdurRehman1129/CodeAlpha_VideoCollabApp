@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import useRoomSocket from '../hooks/useRoomSocket.js';
 import useMedia from '../hooks/useMedia.js';
 import usePeers from '../hooks/usePeers.js';
+import useScreenShare from '../hooks/useScreenShare.js';
 import useLeaveOnUnload from '../hooks/useLeaveOnUnload.js';
 import usePersistentState from '../hooks/usePersistentState.js';
 import { getSocket } from '../socket/socket.js';
@@ -63,7 +64,16 @@ export default function Room() {
   const socketEnabled = !!room && mediaSettled && !ended;
 
   // usePeers must come BEFORE useRoomSocket (its listeners must exist before we join)
-  const { peers } = usePeers(localStream, socketEnabled);
+  const { peers, setOutgoingVideo } = usePeers(localStream, socketEnabled);
+
+  // Screen sharing (laptops): swaps the picture we send to everybody
+  const {
+    supported: canShareScreen,
+    sharing,
+    screenStream,
+    error: shareError,
+    toggle: toggleScreenShare,
+  } = useScreenShare({ localStream, setOutgoingVideo, enabled: socketEnabled });
   const {
     participants,
     status,
@@ -86,9 +96,9 @@ export default function Room() {
     if (status !== 'joined') return;
     const socket = getSocket();
     if (socket && socket.connected) {
-      socket.emit('media-state', { micOn: sendMicOn, cameraOn: sendCameraOn });
+      socket.emit('media-state', { micOn: sendMicOn, cameraOn: sendCameraOn, sharing });
     }
-  }, [status, sendMicOn, sendCameraOn]);
+  }, [status, sendMicOn, sendCameraOn, sharing]);
 
   const copyLink = async () => {
     try {
@@ -185,14 +195,17 @@ export default function Room() {
           {!mediaError && localStream && (
             <>
               {mediaWarning && <div className="warning">{mediaWarning}</div>}
+              {shareError && <div className="warning">{shareError}</div>}
 
               <VideoGrid count={1 + visiblePeers.length}>
                 <VideoTile
-                  stream={localStream}
+                  stream={screenStream || localStream}
                   name={user.name}
                   isLocal
                   micOn={micOn}
                   cameraOn={cameraOn}
+                  sharing={sharing}
+                  mirror={!sharing}
                 />
                 {visiblePeers.map((p) => (
                   <VideoTile
@@ -204,6 +217,7 @@ export default function Room() {
                     micOn={p.micOn}
                     cameraOn={p.cameraOn}
                     speakerOn={speakerOn}
+                    sharing={p.sharing}
                   />
                 ))}
               </VideoGrid>
@@ -217,6 +231,9 @@ export default function Room() {
                 onToggleMic={toggleMic}
                 onToggleCamera={toggleCamera}
                 onToggleSpeaker={() => setSpeakerOn((on) => !on)}
+                showShare={canShareScreen}
+                sharing={sharing}
+                onToggleShare={toggleScreenShare}
                 onLeave={() => navigate('/', { replace: true })}
               />
             </>

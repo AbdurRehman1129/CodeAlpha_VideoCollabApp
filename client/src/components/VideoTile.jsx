@@ -7,6 +7,8 @@ const initial = (name = '?') => name.trim().charAt(0).toUpperCase() || '?';
 // Shows one person's video.
 // isLocal = my own preview (muted + mirrored + mic meter).
 // status  = optional text for remote tiles, e.g. the connection state.
+// sharing = this person is sharing their screen (shown uncropped, even if their camera is off).
+// mirror  = flip the picture like a mirror (default: only my own camera preview).
 // speakerOn = false silences the audio of remote tiles.
 // busy    = show a "connecting" overlay (remote tile that is not connected yet).
 export default function VideoTile({
@@ -18,13 +20,15 @@ export default function VideoTile({
   status = '',
   busy = false,
   speakerOn = true,
+  sharing = false,
+  mirror = isLocal,
 }) {
   const videoRef = useRef(null);
   const [blocked, setBlocked] = useState(false); // browser refused to autoplay with sound
 
   const hasVideoTrack = !!stream && stream.getVideoTracks().length > 0;
   const hasAudio = !!stream && stream.getAudioTracks().length > 0;
-  const showVideo = hasVideoTrack && cameraOn;
+  const showVideo = hasVideoTrack && (cameraOn || sharing);
   const level = useAudioLevel(isLocal ? stream : null);
 
   useEffect(() => {
@@ -58,7 +62,7 @@ export default function VideoTile({
         autoPlay
         playsInline
         muted={isLocal || !speakerOn} /* never play my own audio back to myself */
-        className={isLocal ? 'mirror' : ''}
+        className={`${mirror ? 'mirror' : ''} ${sharing ? 'contain' : ''}`}
         style={{ display: showVideo ? 'block' : 'none' }}
       />
       {!showVideo && <div className="tile-avatar">{initial(name)}</div>}
@@ -66,6 +70,7 @@ export default function VideoTile({
       <div className="tile-label">
         {name}
         {isLocal && ' (You)'}
+        {sharing && <span className="tile-status"> · sharing screen</span>}
         {status && <span className="tile-status"> · {status}</span>}
       </div>
 

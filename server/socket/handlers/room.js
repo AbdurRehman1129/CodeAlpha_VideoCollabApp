@@ -80,6 +80,7 @@ module.exports = (io, socket) => {
         name: socket.user.name,
         micOn: true,
         cameraOn: true,
+        sharing: false,
       };
       const existing = state.getUsers(roomId);
 
