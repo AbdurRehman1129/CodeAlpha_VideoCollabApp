@@ -1,8 +1,17 @@
 node_modules/
 .env
 .env.local
+.env.*.local
 dist/
 build/
 .DS_Store
 *.log
 .vscode/
+
+# Dev HTTPS certificate cache (vite basic-ssl). The file holds a PRIVATE KEY: never commit it.
+.vite/
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx

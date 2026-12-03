@@ -1,3 +1,5 @@
+import os from 'node:os';
+import path from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import basicSsl from '@vitejs/plugin-basic-ssl';
@@ -6,10 +8,16 @@ import basicSsl from '@vitejs/plugin-basic-ssl';
 // npm run dev:lan  -> HTTPS + reachable from your phone/other PC on the same Wi-Fi.
 //                     Browsers only allow the camera on HTTPS (or localhost), so for other
 //                     devices we serve HTTPS and proxy /api and /socket.io to the backend.
+//
+// SECURITY: the self-signed dev certificate (it contains a private key) is stored in your
+// home folder, OUTSIDE the project, so it can never be committed to Git by accident.
+// It is regenerated automatically about every 30 days.
+const DEV_CERT_DIR = path.join(os.homedir(), '.videocollab-dev-ssl');
+
 export default defineConfig(({ mode }) => {
   const lan = mode === 'lan';
   return {
-    plugins: lan ? [react(), basicSsl()] : [react()],
+    plugins: lan ? [react(), basicSsl({ certDir: DEV_CERT_DIR })] : [react()],
     server: {
       port: 5173,
       host: lan,
