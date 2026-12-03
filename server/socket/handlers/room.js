@@ -1,6 +1,11 @@
 const Room = require('../../models/Room');
 const state = require('../roomState');
 
+// false (default): one session per account per room. Joining again (second tab, refresh,
+// another device) ends the older session. Set ALLOW_DUPLICATE_SESSIONS=true in server/.env
+// to let one account join the same room several times (handy for testing with one login).
+const ALLOW_DUPLICATE_SESSIONS = process.env.ALLOW_DUPLICATE_SESSIONS === 'true';
+
 // Client -> server:  join-room { roomId } (with ack),  leave-room
 // Server -> client:  existing-users [..]  (to the joiner)
 //                    user-joined {..}     (to everyone already in the room)
@@ -41,6 +46,24 @@ module.exports = (io, socket) => {
       // The socket may have disconnected while we were waiting for the database
       if (socket.disconnected) return;
 
+      // Same account joining again: end the older session first
+      if (!ALLOW_DUPLICATE_SESSIONS) {
+        state
+          .getUsers(roomId)
+          .filter((u) => u.userId === socket.user.id && u.socketId !== socket.id)
+          .forEach((old) => {
+            state.removeUser(roomId, old.socketId);
+            const oldSocket = io.sockets.sockets.get(old.socketId);
+            if (oldSocket) {
+              oldSocket.data.roomId = null;
+              oldSocket.leave(roomId);
+              oldSocket.emit('session-replaced', { roomId });
+            }
+            io.to(roomId).emit('user-left', old);
+            console.log(`${old.name}'s older session in room ${roomId} was replaced`);
+          });
+      }
+
       // Everything below is synchronous, so two people cannot squeeze past the limit
       if (state.isFull(roomId)) {
         return reply({
@@ -51,7 +74,13 @@ module.exports = (io, socket) => {
 
       leaveCurrentRoom(); // a socket can only be in one room at a time
 
-      const me = { socketId: socket.id, userId: socket.user.id, name: socket.user.name };
+      const me = {
+        socketId: socket.id,
+        userId: socket.user.id,
+        name: socket.user.name,
+        micOn: true,
+        cameraOn: true,
+      };
       const existing = state.getUsers(roomId);
 
       state.addUser(roomId, me);

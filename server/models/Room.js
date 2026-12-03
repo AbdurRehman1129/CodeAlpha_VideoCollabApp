@@ -9,4 +9,7 @@ const roomSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// Housekeeping: MongoDB deletes a room document 7 days after it was created
+roomSchema.index({ createdAt: 1 }, { expireAfterSeconds: 60 * 60 * 24 * 7 });
+
 module.exports = mongoose.model('Room', roomSchema);

@@ -20,7 +20,7 @@ const VIDEO_BITRATE_BY_PEERS = { 1: 1500000, 2: 900000, 3: 600000, 4: 400000 };
 // Only the CALLER re-dials a broken connection, so two offers never cross.
 //
 // onChange receives an array of:
-//   { socketId, userId, name, stream, state, isCaller }
+//   { socketId, userId, name, micOn, cameraOn, stream, state, isCaller }
 export default class PeerManager {
   constructor({ socket, getLocalStream, onChange }) {
     this.socket = socket;
@@ -38,6 +38,7 @@ export default class PeerManager {
       'existing-users': (users) => this.onExistingUsers(users),
       'user-joined': (user) => this.onUserJoined(user),
       'user-left': (user) => this.onUserLeft(user),
+      'media-state': (payload) => this.onMediaState(payload),
       offer: (payload) => this.handleOffer(payload),
       answer: (payload) => this.handleAnswer(payload),
       'ice-candidate': (payload) => this.handleIceCandidate(payload),
@@ -56,6 +57,8 @@ export default class PeerManager {
         socketId: p.id,
         userId: user ? user.userId : null,
         name: user ? user.name : 'Guest',
+        micOn: user ? user.micOn !== false : true,
+        cameraOn: user ? user.cameraOn !== false : true,
         stream: p.stream,
         state: p.state,
         isCaller: p.isCaller,
@@ -86,6 +89,14 @@ export default class PeerManager {
   onUserLeft(user) {
     this.users.delete(user.socketId);
     this.forgetPeer(user.socketId);
+  }
+
+  // Someone turned their microphone / camera on or off
+  onMediaState({ socketId, micOn, cameraOn }) {
+    const user = this.users.get(socketId);
+    if (!user) return;
+    this.users.set(socketId, { ...user, micOn, cameraOn });
+    this.emit();
   }
 
   onSocketDisconnect() {
@@ -126,6 +137,7 @@ export default class PeerManager {
       entry.pc.onicecandidate = null;
       entry.pc.onconnectionstatechange = null;
       entry.pc.close();
+      if (entry.stream) entry.stream.getTracks().forEach((t) => t.stop()); // release decoders
       this.peers.delete(id);
       this.applyBandwidthLimits(); // fewer people now, each connection may use more
     }

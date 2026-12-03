@@ -5,6 +5,9 @@ import { useAuth } from '../context/AuthContext.jsx';
 import useRoomSocket from '../hooks/useRoomSocket.js';
 import useMedia from '../hooks/useMedia.js';
 import usePeers from '../hooks/usePeers.js';
+import useLeaveOnUnload from '../hooks/useLeaveOnUnload.js';
+import usePersistentState from '../hooks/usePersistentState.js';
+import { getSocket } from '../socket/socket.js';
 import VideoTile from '../components/VideoTile.jsx';
 import Controls from '../components/Controls.jsx';
 import VideoGrid from '../components/VideoGrid.jsx';
@@ -22,6 +25,8 @@ export default function Room() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [ended, setEnded] = useState(false); // this session was replaced by a newer one
+  const [speakerOn, setSpeakerOn] = usePersistentState('vc:speakerOn', true);
   // Participants list: open by default on big screens, closed on phones
   const [showPeople, setShowPeople] = useState(() => window.innerWidth >= 900);
 
@@ -50,12 +55,12 @@ export default function Room() {
     toggleCamera,
     hasAudio,
     hasVideo,
-  } = useMedia(!!room);
+  } = useMedia(!!room && !ended);
 
   // 3) Join the room only after the camera/mic question is settled (stream ready, or failed),
   //    so our tracks exist before any WebRTC offer/answer is created.
   const mediaSettled = !mediaLoading && (!!localStream || !!mediaError);
-  const socketEnabled = !!room && mediaSettled;
+  const socketEnabled = !!room && mediaSettled && !ended;
 
   // usePeers must come BEFORE useRoomSocket (its listeners must exist before we join)
   const { peers } = usePeers(localStream, socketEnabled);
@@ -65,6 +70,25 @@ export default function Room() {
     error: socketError,
     mySocketId,
   } = useRoomSocket(roomId, socketEnabled);
+
+  // Leave at once when the tab is closed (phones included)
+  useLeaveOnUnload(socketEnabled);
+
+  // Same account joined from another tab/device: stop camera, mic and connections here
+  useEffect(() => {
+    if (status === 'replaced') setEnded(true);
+  }, [status]);
+
+  // Tell everyone whether my mic/camera are on (also sent again after every (re)join)
+  const sendMicOn = micOn && hasAudio;
+  const sendCameraOn = cameraOn && hasVideo;
+  useEffect(() => {
+    if (status !== 'joined') return;
+    const socket = getSocket();
+    if (socket && socket.connected) {
+      socket.emit('media-state', { micOn: sendMicOn, cameraOn: sendCameraOn });
+    }
+  }, [status, sendMicOn, sendCameraOn]);
 
   const copyLink = async () => {
     try {
@@ -84,7 +108,21 @@ export default function Room() {
         <div className="card">
           <h1>Room unavailable</h1>
           <div className="error">{error}</div>
-          <button onClick={() => navigate('/')}>Back to lobby</button>
+          <button onClick={() => navigate('/', { replace: true })}>Back to lobby</button>
+        </div>
+      </div>
+    );
+  }
+
+  if (ended || status === 'replaced') {
+    return (
+      <div className="center-screen">
+        <div className="card">
+          <h1>Session ended</h1>
+          <div className="error">
+            You joined this room from another tab or device, so this session was closed.
+          </div>
+          <button onClick={() => navigate('/', { replace: true })}>Back to lobby</button>
         </div>
       </div>
     );
@@ -96,7 +134,7 @@ export default function Room() {
         <div className="card">
           <h1>Cannot join this room</h1>
           <div className="error">{socketError}</div>
-          <button onClick={() => navigate('/')}>Back to lobby</button>
+          <button onClick={() => navigate('/', { replace: true })}>Back to lobby</button>
         </div>
       </div>
     );
@@ -163,6 +201,9 @@ export default function Room() {
                     name={tileName(p)}
                     status={describeConnectionState(p.state)}
                     busy={isBusyState(p.state)}
+                    micOn={p.micOn}
+                    cameraOn={p.cameraOn}
+                    speakerOn={speakerOn}
                   />
                 ))}
               </VideoGrid>
@@ -170,11 +211,13 @@ export default function Room() {
               <Controls
                 micOn={micOn}
                 cameraOn={cameraOn}
+                speakerOn={speakerOn}
                 hasAudio={hasAudio}
                 hasVideo={hasVideo}
                 onToggleMic={toggleMic}
                 onToggleCamera={toggleCamera}
-                onLeave={() => navigate('/')}
+                onToggleSpeaker={() => setSpeakerOn((on) => !on)}
+                onLeave={() => navigate('/', { replace: true })}
               />
             </>
           )}

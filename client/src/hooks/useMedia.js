@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import usePersistentState from './usePersistentState.js';
 
 const VIDEO_CONSTRAINTS = {
   width: { ideal: 1280 },
@@ -33,8 +34,9 @@ export default function useMedia(enabled = true) {
   const [warning, setWarning] = useState('');
   const [loading, setLoading] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [micOn, setMicOn] = useState(true);
-  const [cameraOn, setCameraOn] = useState(true);
+  // Remembered between visits: if you turned the camera off, it stays off after a refresh
+  const [micOn, setMicOn] = usePersistentState('vc:micOn', true);
+  const [cameraOn, setCameraOn] = usePersistentState('vc:cameraOn', true);
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   const toggleMic = useCallback(() => setMicOn((on) => !on), []);
@@ -96,8 +98,6 @@ export default function useMedia(enabled = true) {
           return;
         }
         acquired = s;
-        setMicOn(true);
-        setCameraOn(true);
         setStream(s);
       } catch (err) {
         if (!cancelled) setError(friendlyError(err));

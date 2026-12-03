@@ -7,6 +7,7 @@ const initial = (name = '?') => name.trim().charAt(0).toUpperCase() || '?';
 // Shows one person's video.
 // isLocal = my own preview (muted + mirrored + mic meter).
 // status  = optional text for remote tiles, e.g. the connection state.
+// speakerOn = false silences the audio of remote tiles.
 // busy    = show a "connecting" overlay (remote tile that is not connected yet).
 export default function VideoTile({
   stream,
@@ -16,6 +17,7 @@ export default function VideoTile({
   cameraOn = true,
   status = '',
   busy = false,
+  speakerOn = true,
 }) {
   const videoRef = useRef(null);
   const [blocked, setBlocked] = useState(false); // browser refused to autoplay with sound
@@ -27,14 +29,22 @@ export default function VideoTile({
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video) return undefined;
     video.srcObject = stream || null;
     setBlocked(false);
     if (stream && !isLocal) {
       const p = video.play();
       if (p && p.catch) p.catch(() => setBlocked(true));
     }
+    return () => {
+      video.srcObject = null; // lets the browser free the stream when the tile is removed
+    };
   }, [stream, isLocal]);
+
+  // Speaker off: silence everyone else's audio on this device
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.muted = isLocal || !speakerOn;
+  }, [isLocal, speakerOn]);
 
   const playNow = () => {
     const video = videoRef.current;
@@ -47,7 +57,7 @@ export default function VideoTile({
         ref={videoRef}
         autoPlay
         playsInline
-        muted={isLocal} /* never play my own audio back to myself */
+        muted={isLocal || !speakerOn} /* never play my own audio back to myself */
         className={isLocal ? 'mirror' : ''}
         style={{ display: showVideo ? 'block' : 'none' }}
       />

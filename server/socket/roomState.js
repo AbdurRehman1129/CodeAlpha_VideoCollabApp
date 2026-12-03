@@ -22,6 +22,15 @@ const addUser = (roomId, user) => {
   rooms.get(roomId).set(user.socketId, user);
 };
 
+// Change fields of a user already in the room (e.g. micOn / cameraOn)
+const updateUser = (roomId, socketId, patch) => {
+  const room = rooms.get(roomId);
+  const user = room && room.get(socketId);
+  if (!user) return null;
+  Object.assign(user, patch);
+  return user;
+};
+
 // Returns the removed user (or null). Deletes the room entry when it becomes empty.
 const removeUser = (roomId, socketId) => {
   const room = rooms.get(roomId);
@@ -39,5 +48,6 @@ module.exports = {
   isFull,
   isInRoom,
   addUser,
+  updateUser,
   removeUser,
 };

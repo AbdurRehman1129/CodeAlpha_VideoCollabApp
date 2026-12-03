@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { connectSocket, disconnectSocket } from '../socket/socket.js';
 
 // Connects to the server, joins the room and keeps the participant list up to date.
-// status: 'idle' | 'connecting' | 'joined' | 'error'
+// status: 'idle' | 'connecting' | 'joined' | 'error' | 'replaced'
 export default function useRoomSocket(roomId, enabled = true) {
   const [participants, setParticipants] = useState([]); // everyone except me
   const [status, setStatus] = useState('idle');
@@ -55,6 +55,14 @@ export default function useRoomSocket(roomId, enabled = true) {
       setError(err.message || 'Could not connect to the server');
     };
 
+    // The same account joined this room from another tab/device: this session is over
+    const onSessionReplaced = () => {
+      if (!active) return;
+      setStatus('replaced');
+      setError('');
+      setParticipants([]);
+    };
+
     const onDisconnect = () => {
       if (!active) return;
       setStatus('connecting'); // socket.io retries automatically
@@ -66,6 +74,7 @@ export default function useRoomSocket(roomId, enabled = true) {
     socket.on('user-joined', onUserJoined);
     socket.on('user-left', onUserLeft);
     socket.on('connect_error', onConnectError);
+    socket.on('session-replaced', onSessionReplaced);
     socket.on('disconnect', onDisconnect);
 
     if (socket.connected) join();
@@ -77,6 +86,7 @@ export default function useRoomSocket(roomId, enabled = true) {
       socket.off('user-joined', onUserJoined);
       socket.off('user-left', onUserLeft);
       socket.off('connect_error', onConnectError);
+      socket.off('session-replaced', onSessionReplaced);
       socket.off('disconnect', onDisconnect);
       disconnectSocket(); // the server removes us from the room on disconnect
     };
