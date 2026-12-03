@@ -7,6 +7,7 @@ import useMedia from '../hooks/useMedia.js';
 import usePeers from '../hooks/usePeers.js';
 import VideoTile from '../components/VideoTile.jsx';
 import Controls from '../components/Controls.jsx';
+import VideoGrid from '../components/VideoGrid.jsx';
 import { describeConnectionState, isBusyState } from '../lib/webrtc.js';
 
 const initial = (name = '?') => name.trim().charAt(0).toUpperCase() || '?';
@@ -21,6 +22,8 @@ export default function Room() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState(false);
+  // Participants list: open by default on big screens, closed on phones
+  const [showPeople, setShowPeople] = useState(() => window.innerWidth >= 900);
 
   // 1) Check through the REST API that the room exists
   useEffect(() => {
@@ -106,6 +109,7 @@ export default function Room() {
   [user.name, ...peers.map((p) => p.name)].forEach((n) => {
     nameCounts[n] = (nameCounts[n] || 0) + 1;
   });
+  const visiblePeers = peers.filter((p) => p.stream);
   const tileName = (p) => (nameCounts[p.name] > 1 ? `${p.name} ${shortId(p.socketId)}` : p.name);
 
   return (
@@ -113,21 +117,24 @@ export default function Room() {
       <header className="room-header">
         <div>
           <strong>Room: {room.roomId}</strong>
-          <span className="muted small-text"> · hosted by {room.host?.name}</span>
+          <span className="muted small-text hide-mobile"> · hosted by {room.host?.name}</span>
         </div>
         <div className="room-actions">
           <span className={`status-pill ${status === 'joined' ? 'ok' : 'wait'}`}>
             {status === 'joined' ? 'Connected' : 'Connecting...'}
           </span>
+          <button className="secondary small-btn" onClick={() => setShowPeople((v) => !v)}>
+            People ({total})
+          </button>
           <button className="secondary small-btn" onClick={copyLink}>
-            {copied ? 'Copied!' : 'Copy invite link'}
+            {copied ? 'Copied!' : 'Copy link'}
           </button>
         </div>
       </header>
 
       <div className="room-body">
         <main className="room-main">
-          {mediaLoading && <p className="muted">Requesting camera and microphone...</p>}
+          {mediaLoading && <p className="muted center-note">Requesting camera and microphone...</p>}
 
           {mediaError && (
             <div className="card media-error">
@@ -138,10 +145,10 @@ export default function Room() {
           )}
 
           {!mediaError && localStream && (
-            <div className="local-wrap">
+            <>
               {mediaWarning && <div className="warning">{mediaWarning}</div>}
 
-              <div className="video-area">
+              <VideoGrid count={1 + visiblePeers.length}>
                 <VideoTile
                   stream={localStream}
                   name={user.name}
@@ -149,18 +156,16 @@ export default function Room() {
                   micOn={micOn}
                   cameraOn={cameraOn}
                 />
-                {peers
-                  .filter((p) => p.stream)
-                  .map((p) => (
-                    <VideoTile
-                      key={p.socketId}
-                      stream={p.stream}
-                      name={tileName(p)}
-                      status={describeConnectionState(p.state)}
-                      busy={isBusyState(p.state)}
-                    />
-                  ))}
-              </div>
+                {visiblePeers.map((p) => (
+                  <VideoTile
+                    key={p.socketId}
+                    stream={p.stream}
+                    name={tileName(p)}
+                    status={describeConnectionState(p.state)}
+                    busy={isBusyState(p.state)}
+                  />
+                ))}
+              </VideoGrid>
 
               <Controls
                 micOn={micOn}
@@ -171,11 +176,11 @@ export default function Room() {
                 onToggleCamera={toggleCamera}
                 onLeave={() => navigate('/')}
               />
-            </div>
+            </>
           )}
         </main>
 
-        <aside className="participants-panel">
+        <aside className={`participants-panel ${showPeople ? 'open' : ''}`}>
           <h3>Participants ({total})</h3>
           <ul className="participants-list">
             <li className="participant">
