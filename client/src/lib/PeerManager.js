@@ -7,6 +7,11 @@ const FAILED_RETRY_DELAY_MS = 1000;
 
 // In a mesh you upload your video once PER PERSON, so the more people in the room, the
 // less bitrate each connection gets (bits per second, by number of connections).
+// Data channel (Phase 21): one reliable, ordered channel per connection, used for file
+// transfer later. The CALLER creates it, the other side receives it in ondatachannel.
+const DATA_CHANNEL_LABEL = 'data';
+const DATA_LOW_WATER_MARK = 64 * 1024; // 'bufferedamountlow' fires below this (used by Phase 22)
+
 const VIDEO_BITRATE_BY_PEERS = { 1: 1500000, 2: 900000, 3: 600000, 4: 400000 };
 
 // PeerManager owns ALL the WebRTC connections of one person in one room: one
@@ -20,12 +25,16 @@ const VIDEO_BITRATE_BY_PEERS = { 1: 1500000, 2: 900000, 3: 600000, 4: 400000 };
 // Only the CALLER re-dials a broken connection, so two offers never cross.
 //
 // onChange receives an array of:
-//   { socketId, userId, name, micOn, cameraOn, sharing, stream, state, isCaller }
+//   { socketId, userId, name, micOn, cameraOn, sharing, stream, state, isCaller, channelState }
+// channelState: state of the data channel: 'none' | 'connecting' | 'open' | 'closing' | 'closed'
+//
+// onData({ from, name, data }) is called for every message that arrives on any data channel.
 export default class PeerManager {
-  constructor({ socket, getLocalStream, onChange }) {
+  constructor({ socket, getLocalStream, onChange, onData }) {
     this.socket = socket;
     this.getLocalStream = getLocalStream;
     this.onChange = onChange;
+    this.onData = onData || (() => {});
     this.active = true;
     this.screenTrack = null; // while sharing my screen: the track sent instead of the camera
 
@@ -64,8 +73,61 @@ export default class PeerManager {
         stream: p.stream,
         state: p.state,
         isCaller: p.isCaller,
+        channelState: p.dc ? p.dc.readyState : 'none',
       };
     });
+  }
+
+  // ---------- data channel ----------
+
+  // Send a string or binary message to one person. Returns true if it was handed to the channel.
+  sendData(id, data) {
+    const entry = this.peers.get(id);
+    if (!entry || !entry.dc || entry.dc.readyState !== 'open') return false;
+    try {
+      entry.dc.send(data);
+      return true;
+    } catch (err) {
+      console.warn(`[datachannel] ${id}: send failed:`, err.message);
+      return false;
+    }
+  }
+
+  // Send to everybody whose channel is open. Returns { sent, total }.
+  broadcastData(data) {
+    let sent = 0;
+    this.peers.forEach((_entry, id) => {
+      if (this.sendData(id, data)) sent += 1;
+    });
+    return { sent, total: this.peers.size };
+  }
+
+  attachChannel(entry, dc) {
+    const { id } = entry;
+    dc.binaryType = 'arraybuffer';
+    dc.bufferedAmountLowThreshold = DATA_LOW_WATER_MARK;
+    entry.dc = dc;
+
+    const stillCurrent = () => this.active && this.peers.get(id) === entry && entry.dc === dc;
+
+    dc.onopen = () => {
+      console.log(`[datachannel] ${id}: open`);
+      if (stillCurrent()) this.emit();
+    };
+    dc.onclose = () => {
+      console.log(`[datachannel] ${id}: closed`);
+      if (stillCurrent()) this.emit();
+    };
+    dc.onerror = (event) => {
+      const message = (event && event.error && event.error.message) || 'error';
+      console.warn(`[datachannel] ${id}:`, message);
+    };
+    dc.onmessage = (event) => {
+      if (!stillCurrent()) return;
+      const user = this.users.get(id);
+      this.onData({ from: id, name: user ? user.name : 'Guest', data: event.data });
+    };
+    this.emit();
   }
 
   destroy() {
@@ -136,6 +198,19 @@ export default class PeerManager {
     const entry = this.peers.get(id);
     if (entry) {
       entry.pc.ontrack = null;
+      entry.pc.ondatachannel = null;
+      if (entry.dc) {
+        entry.dc.onopen = null;
+        entry.dc.onclose = null;
+        entry.dc.onerror = null;
+        entry.dc.onmessage = null;
+        try {
+          entry.dc.close();
+        } catch {
+          /* already closed */
+        }
+        entry.dc = null;
+      }
       entry.pc.onicecandidate = null;
       entry.pc.onconnectionstatechange = null;
       entry.pc.close();
@@ -161,7 +236,7 @@ export default class PeerManager {
 
   createPeer(id, isCaller) {
     const pc = createPeerConnection();
-    const entry = { id, pc, stream: null, state: 'new', isCaller };
+    const entry = { id, pc, stream: null, state: 'new', isCaller, dc: null };
     this.peers.set(id, entry);
     this.emit();
 
@@ -172,6 +247,15 @@ export default class PeerManager {
         this.recoverPeer(id);
       }
     });
+
+    // Data channel. It must exist BEFORE createOffer, so it is part of the offer.
+    if (isCaller) {
+      this.attachChannel(entry, pc.createDataChannel(DATA_CHANNEL_LABEL, { ordered: true }));
+    } else {
+      pc.ondatachannel = (event) => {
+        if (this.active && this.peers.get(id) === entry) this.attachChannel(entry, event.channel);
+      };
+    }
 
     // Send my camera/mic to this person
     // (if I am sharing my screen right now, newcomers get the screen instead of the camera)

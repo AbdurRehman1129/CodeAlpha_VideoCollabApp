@@ -6,12 +6,15 @@ import useRoomSocket from '../hooks/useRoomSocket.js';
 import useMedia from '../hooks/useMedia.js';
 import usePeers from '../hooks/usePeers.js';
 import useScreenShare from '../hooks/useScreenShare.js';
+import useChat from '../hooks/useChat.js';
 import useLeaveOnUnload from '../hooks/useLeaveOnUnload.js';
 import usePersistentState from '../hooks/usePersistentState.js';
 import { getSocket } from '../socket/socket.js';
 import VideoTile from '../components/VideoTile.jsx';
 import Controls from '../components/Controls.jsx';
 import VideoGrid from '../components/VideoGrid.jsx';
+import ChatPanel from '../components/ChatPanel.jsx';
+import DataChannelTest from '../components/DataChannelTest.jsx';
 import { describeConnectionState, isBusyState } from '../lib/webrtc.js';
 
 const initial = (name = '?') => name.trim().charAt(0).toUpperCase() || '?';
@@ -28,8 +31,10 @@ export default function Room() {
   const [copied, setCopied] = useState(false);
   const [ended, setEnded] = useState(false); // this session was replaced by a newer one
   const [speakerOn, setSpeakerOn] = usePersistentState('vc:speakerOn', true);
-  // Participants list: open by default on big screens, closed on phones
-  const [showPeople, setShowPeople] = useState(() => window.innerWidth >= 900);
+  // Side panel: 'people' | 'chat' | null. The participants list is open by default on big
+  // screens, closed on phones. Only one panel is open at a time.
+  const [sidePanel, setSidePanel] = useState(() => (window.innerWidth >= 900 ? 'people' : null));
+  const togglePanel = (name) => setSidePanel((cur) => (cur === name ? null : name));
 
   // 1) Check through the REST API that the room exists
   useEffect(() => {
@@ -64,7 +69,7 @@ export default function Room() {
   const socketEnabled = !!room && mediaSettled && !ended;
 
   // usePeers must come BEFORE useRoomSocket (its listeners must exist before we join)
-  const { peers, setOutgoingVideo } = usePeers(localStream, socketEnabled);
+  const { peers, setOutgoingVideo, broadcastData, onData } = usePeers(localStream, socketEnabled);
 
   // Is somebody else presenting right now? (only one sharer at a time)
   const remoteSharer = peers.find((p) => p.sharing) || null;
@@ -88,7 +93,11 @@ export default function Room() {
     status,
     error: socketError,
     mySocketId,
+    offline,
   } = useRoomSocket(roomId, socketEnabled);
+
+  // Text chat (listens even while the panel is closed, for the unread badge)
+  const { messages, unread, send: sendChat } = useChat(socketEnabled, sidePanel === 'chat');
 
   // Leave at once when the tab is closed (phones included)
   useLeaveOnUnload(socketEnabled);
@@ -180,8 +189,16 @@ export default function Room() {
           <span className={`status-pill ${status === 'joined' ? 'ok' : 'wait'}`}>
             {status === 'joined' ? 'Connected' : 'Connecting...'}
           </span>
-          <button className="secondary small-btn" onClick={() => setShowPeople((v) => !v)}>
+          <button className="secondary small-btn" onClick={() => togglePanel('people')}>
             People ({total})
+          </button>
+          <button className="secondary small-btn chat-toggle" onClick={() => togglePanel('chat')}>
+            Chat
+            {unread > 0 && sidePanel !== 'chat' && (
+              <span className="unread-badge" aria-label={`${unread} unread messages`}>
+                {unread > 9 ? '9+' : unread}
+              </span>
+            )}
           </button>
           <button className="secondary small-btn" onClick={copyLink}>
             {copied ? 'Copied!' : 'Copy link'}
@@ -204,6 +221,12 @@ export default function Room() {
           {!mediaError && localStream && (
             <>
               {mediaWarning && <div className="warning">{mediaWarning}</div>}
+              {offline && (
+                <div className="warning" role="status">
+                  Connection lost. Trying to reconnect... you will be put back in the room
+                  automatically.
+                </div>
+              )}
               {shareError && <div className="warning">{shareError}</div>}
 
               {sharing && (
@@ -266,7 +289,15 @@ export default function Room() {
           )}
         </main>
 
-        <aside className={`participants-panel ${showPeople ? 'open' : ''}`}>
+        <ChatPanel
+          open={sidePanel === 'chat'}
+          messages={messages}
+          onSend={sendChat}
+          onClose={() => setSidePanel(null)}
+          labelFor={(m) => (nameCounts[m.name] > 1 ? `${m.name} ${shortId(m.socketId)}` : m.name)}
+        />
+
+        <aside className={`participants-panel ${sidePanel === 'people' ? 'open' : ''}`}>
           <h3>Participants ({total})</h3>
           <ul className="participants-list">
             <li className="participant">
@@ -284,6 +315,7 @@ export default function Room() {
               </li>
             ))}
           </ul>
+          <DataChannelTest peers={peers} broadcastData={broadcastData} onData={onData} />
         </aside>
       </div>
     </div>
