@@ -18,6 +18,7 @@ export default function Controls({
   hasVideo,
   showShare = false,
   sharing = false,
+  shareBlockedBy = null,
   onToggleMic,
   onToggleCamera,
   onToggleSpeaker,
@@ -59,11 +60,13 @@ export default function Controls({
         <button
           className={`ctrl-btn ${sharing ? 'active' : ''}`}
           onClick={onToggleShare}
-          disabled={!hasVideo}
+          disabled={!hasVideo || (!!shareBlockedBy && !sharing)}
           title={
             !hasVideo
               ? 'Screen sharing needs a camera connection'
-              : sharing
+              : shareBlockedBy && !sharing
+                ? `${shareBlockedBy} is sharing their screen`
+                : sharing
                 ? 'Stop sharing your screen'
                 : 'Share your screen'
           }

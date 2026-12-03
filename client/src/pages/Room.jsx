@@ -66,6 +66,9 @@ export default function Room() {
   // usePeers must come BEFORE useRoomSocket (its listeners must exist before we join)
   const { peers, setOutgoingVideo } = usePeers(localStream, socketEnabled);
 
+  // Is somebody else presenting right now? (only one sharer at a time)
+  const remoteSharer = peers.find((p) => p.sharing) || null;
+
   // Screen sharing (laptops): swaps the picture we send to everybody
   const {
     supported: canShareScreen,
@@ -73,7 +76,13 @@ export default function Room() {
     screenStream,
     error: shareError,
     toggle: toggleScreenShare,
-  } = useScreenShare({ localStream, setOutgoingVideo, enabled: socketEnabled });
+    stop: stopScreenShare,
+  } = useScreenShare({
+    localStream,
+    setOutgoingVideo,
+    enabled: socketEnabled,
+    blockedBy: remoteSharer ? remoteSharer.name : null,
+  });
   const {
     participants,
     status,
@@ -197,6 +206,22 @@ export default function Room() {
               {mediaWarning && <div className="warning">{mediaWarning}</div>}
               {shareError && <div className="warning">{shareError}</div>}
 
+              {sharing && (
+                <div className="share-banner mine" role="status">
+                  <span className="share-dot" />
+                  <span className="share-text">You are sharing your screen with everyone</span>
+                  <button className="small-btn share-stop" onClick={stopScreenShare}>
+                    Stop sharing
+                  </button>
+                </div>
+              )}
+              {!sharing && remoteSharer && (
+                <div className="share-banner" role="status">
+                  <span className="share-dot" />
+                  <span className="share-text">{remoteSharer.name} is sharing their screen</span>
+                </div>
+              )}
+
               <VideoGrid count={1 + visiblePeers.length}>
                 <VideoTile
                   stream={screenStream || localStream}
@@ -233,6 +258,7 @@ export default function Room() {
                 onToggleSpeaker={() => setSpeakerOn((on) => !on)}
                 showShare={canShareScreen}
                 sharing={sharing}
+                shareBlockedBy={remoteSharer ? remoteSharer.name : null}
                 onToggleShare={toggleScreenShare}
                 onLeave={() => navigate('/', { replace: true })}
               />
