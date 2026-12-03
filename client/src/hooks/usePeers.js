@@ -3,11 +3,12 @@ import { connectSocket } from '../socket/socket.js';
 import PeerManager from '../lib/PeerManager.js';
 
 // React wrapper around PeerManager.
-// Returns { peers, setOutgoingVideo, sendData, broadcastData, onData }
+// Returns { peers, setOutgoingVideo, sendData, broadcastData, onData, getOpenChannels }
 //   peers: one item per remote user { socketId, userId, name, micOn, cameraOn, sharing, stream, state, isCaller }
 //   setOutgoingVideo(track | null): send my screen (or back to the camera) to everyone
 //   sendData(socketId, data) -> boolean      send over the data channel to one person
 //   broadcastData(data) -> { sent, total }   send to everyone
+//   getOpenChannels() -> [{ socketId, name, channel }]  data channels that are open now
 //   onData(fn) -> unsubscribe                fn({ from, name, data }) for every incoming message
 //
 // Must be called BEFORE useRoomSocket in the component so that the manager's socket
@@ -57,10 +58,15 @@ export default function usePeers(localStream, enabled) {
     []
   );
 
+  const getOpenChannels = useCallback(
+    () => (managerRef.current ? managerRef.current.getOpenChannels() : []),
+    []
+  );
+
   const onData = useCallback((fn) => {
     dataListenersRef.current.add(fn);
     return () => dataListenersRef.current.delete(fn);
   }, []);
 
-  return { peers, setOutgoingVideo, sendData, broadcastData, onData };
+  return { peers, setOutgoingVideo, sendData, broadcastData, onData, getOpenChannels };
 }

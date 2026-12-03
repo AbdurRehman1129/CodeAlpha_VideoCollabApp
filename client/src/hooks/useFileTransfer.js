@@ -1,0 +1,40 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import FileTransfer from '../lib/fileTransfer.js';
+
+const EMPTY = { outgoing: [], incoming: [] };
+
+// React wrapper around FileTransfer (see lib/fileTransfer.js).
+// Returns { outgoing, incoming, sendFiles(files), cancel(id), clearFinished() }
+// Call it after usePeers: it needs getOpenChannels, onData and the peers list from there.
+export default function useFileTransfer({ enabled, getOpenChannels, onData, peers }) {
+  const [state, setState] = useState(EMPTY);
+  const transferRef = useRef(null);
+
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const transfer = new FileTransfer({ getChannels: getOpenChannels, onChange: setState });
+    transferRef.current = transfer;
+    const unsubscribe = onData((message) => transfer.handleData(message));
+    return () => {
+      unsubscribe();
+      transfer.destroy();
+      transferRef.current = null;
+      setState(EMPTY);
+    };
+  }, [enabled, getOpenChannels, onData]);
+
+  // A sender that disconnected will never finish its file
+  useEffect(() => {
+    if (!transferRef.current) return;
+    transferRef.current.syncPeers(peers.filter((p) => p.channelState === 'open').map((p) => p.socketId));
+  }, [peers]);
+
+  const sendFiles = useCallback(
+    (files) => (transferRef.current ? transferRef.current.sendFiles(files) : { errors: ['Not connected yet'] }),
+    []
+  );
+  const cancel = useCallback((id) => transferRef.current && transferRef.current.cancel(id), []);
+  const clearFinished = useCallback(() => transferRef.current && transferRef.current.clearFinished(), []);
+
+  return { outgoing: state.outgoing, incoming: state.incoming, sendFiles, cancel, clearFinished };
+}

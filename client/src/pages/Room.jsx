@@ -7,6 +7,7 @@ import useMedia from '../hooks/useMedia.js';
 import usePeers from '../hooks/usePeers.js';
 import useScreenShare from '../hooks/useScreenShare.js';
 import useChat from '../hooks/useChat.js';
+import useFileTransfer from '../hooks/useFileTransfer.js';
 import useLeaveOnUnload from '../hooks/useLeaveOnUnload.js';
 import usePersistentState from '../hooks/usePersistentState.js';
 import { getSocket } from '../socket/socket.js';
@@ -14,6 +15,7 @@ import VideoTile from '../components/VideoTile.jsx';
 import Controls from '../components/Controls.jsx';
 import VideoGrid from '../components/VideoGrid.jsx';
 import ChatPanel from '../components/ChatPanel.jsx';
+import FilePanel from '../components/FilePanel.jsx';
 import DataChannelTest from '../components/DataChannelTest.jsx';
 import { describeConnectionState, isBusyState } from '../lib/webrtc.js';
 
@@ -69,7 +71,10 @@ export default function Room() {
   const socketEnabled = !!room && mediaSettled && !ended;
 
   // usePeers must come BEFORE useRoomSocket (its listeners must exist before we join)
-  const { peers, setOutgoingVideo, broadcastData, onData } = usePeers(localStream, socketEnabled);
+  const { peers, setOutgoingVideo, broadcastData, onData, getOpenChannels } = usePeers(
+    localStream,
+    socketEnabled
+  );
 
   // Is somebody else presenting right now? (only one sharer at a time)
   const remoteSharer = peers.find((p) => p.sharing) || null;
@@ -98,6 +103,10 @@ export default function Room() {
 
   // Text chat (listens even while the panel is closed, for the unread badge)
   const { messages, unread, send: sendChat } = useChat(socketEnabled, sidePanel === 'chat');
+
+  // File sharing over the data channels
+  const files = useFileTransfer({ enabled: socketEnabled, getOpenChannels, onData, peers });
+  const receivingCount = files.incoming.filter((f) => f.status === 'receiving').length;
 
   // Leave at once when the tab is closed (phones included)
   useLeaveOnUnload(socketEnabled);
@@ -182,7 +191,10 @@ export default function Room() {
     <div className="room-page">
       <header className="room-header">
         <div>
-          <strong>Room: {room.roomId}</strong>
+          <strong>
+            <span className="hide-mobile">Room: </span>
+            {room.roomId}
+          </strong>
           <span className="muted small-text hide-mobile"> · hosted by {room.host?.name}</span>
         </div>
         <div className="room-actions">
@@ -197,6 +209,14 @@ export default function Room() {
             {unread > 0 && sidePanel !== 'chat' && (
               <span className="unread-badge" aria-label={`${unread} unread messages`}>
                 {unread > 9 ? '9+' : unread}
+              </span>
+            )}
+          </button>
+          <button className="secondary small-btn chat-toggle" onClick={() => togglePanel('files')}>
+            Files
+            {receivingCount > 0 && sidePanel !== 'files' && (
+              <span className="unread-badge" aria-label={`${receivingCount} files arriving`}>
+                {receivingCount}
               </span>
             )}
           </button>
@@ -295,6 +315,17 @@ export default function Room() {
           onSend={sendChat}
           onClose={() => setSidePanel(null)}
           labelFor={(m) => (nameCounts[m.name] > 1 ? `${m.name} ${shortId(m.socketId)}` : m.name)}
+        />
+
+        <FilePanel
+          open={sidePanel === 'files'}
+          onClose={() => setSidePanel(null)}
+          outgoing={files.outgoing}
+          incoming={files.incoming}
+          openChannelCount={peers.filter((p) => p.channelState === 'open').length}
+          onSend={files.sendFiles}
+          onCancel={files.cancel}
+          onClear={files.clearFinished}
         />
 
         <aside className={`participants-panel ${sidePanel === 'people' ? 'open' : ''}`}>

@@ -102,6 +102,18 @@ export default class PeerManager {
     return { sent, total: this.peers.size };
   }
 
+  // Every data channel that is open right now: [{ socketId, name, channel }]
+  getOpenChannels() {
+    const result = [];
+    this.peers.forEach((entry, id) => {
+      if (entry.dc && entry.dc.readyState === 'open') {
+        const user = this.users.get(id);
+        result.push({ socketId: id, name: user ? user.name : 'Guest', channel: entry.dc });
+      }
+    });
+    return result;
+  }
+
   attachChannel(entry, dc) {
     const { id } = entry;
     dc.binaryType = 'arraybuffer';
