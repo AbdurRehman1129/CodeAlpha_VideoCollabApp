@@ -1,7 +1,8 @@
 // Phase 27 test: late joiners receive the whiteboard history.
 // Usage: node scripts/test-whiteboard.js <jwt-token> <existing-roomId>
-// Needs ALLOW_DUPLICATE_SESSIONS=true in server/.env (one login joins the room several times),
-// and the room must be EMPTY (everybody else out) when you start.
+// One login joins the room several times, so server/.env needs ALLOW_DUPLICATE_SESSIONS=true
+// and the server must be RESTARTED after you change it. The room must be EMPTY (close every
+// browser tab in it) when you start.
 // Create a room in the app first (Lobby -> Create new room) and copy its ID.
 const { io } = require('socket.io-client');
 
@@ -17,6 +18,11 @@ const connect = () =>
     const s = io(url, { auth: { token }, transports: ['websocket'], reconnection: false });
     s.history = []; // every whiteboard-history message this socket received
     s.on('whiteboard-history', (m) => s.history.push(m));
+    s.on('session-replaced', () => {
+      console.log('\nSTOP: the server ended an older session of this account.');
+      console.log('Set ALLOW_DUPLICATE_SESSIONS=true in server/.env, restart the server, and try again.');
+      process.exit(2);
+    });
     s.on('connect', () => resolve(s));
     s.on('connect_error', (e) => reject(new Error(`connect failed: ${e.message}`)));
   });

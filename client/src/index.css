@@ -900,30 +900,6 @@ button.danger:hover:not(:disabled) {
   }
 }
 
-/* ---------- Phase 21: data channel test box (dev only) ---------- */
-.dc-test {
-  margin-top: 20px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
-}
-
-.dc-test h4 {
-  margin: 0 0 6px;
-  font-size: 0.9rem;
-}
-
-.dc-log {
-  list-style: none;
-  margin: 10px 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 0.8rem;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-
 /* ---------- Phase 22: file panel (uses the chat panel's layout) ---------- */
 .file-body {
   flex: 1;

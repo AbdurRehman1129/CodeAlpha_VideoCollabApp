@@ -18,7 +18,6 @@ import VideoGrid from '../components/VideoGrid.jsx';
 import ChatPanel from '../components/ChatPanel.jsx';
 import FilePanel from '../components/FilePanel.jsx';
 import Whiteboard from '../components/Whiteboard.jsx';
-import DataChannelTest from '../components/DataChannelTest.jsx';
 import { describeConnectionState, isBusyState } from '../lib/webrtc.js';
 
 const initial = (name = '?') => name.trim().charAt(0).toUpperCase() || '?';
@@ -74,7 +73,7 @@ export default function Room() {
   const socketEnabled = !!room && mediaSettled && !ended;
 
   // usePeers must come BEFORE useRoomSocket (its listeners must exist before we join)
-  const { peers, setOutgoingVideo, broadcastData, onData, getOpenChannels } = usePeers(
+  const { peers, setOutgoingVideo, onData, getOpenChannels } = usePeers(
     localStream,
     socketEnabled
   );
@@ -404,7 +403,6 @@ export default function Room() {
               </li>
             ))}
           </ul>
-          <DataChannelTest peers={peers} broadcastData={broadcastData} onData={onData} />
         </aside>
       </div>
     </div>
