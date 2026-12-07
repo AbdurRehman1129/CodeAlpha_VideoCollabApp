@@ -6,10 +6,11 @@ import {
   VolumeIcon,
   VolumeOffIcon,
   ScreenShareIcon,
+  BoardIcon,
   LeaveIcon,
 } from './icons.jsx';
 
-// Bottom control bar: mic, camera, speaker, screen share (laptops only), leave
+// Bottom control bar: mic, camera, speaker, screen share (laptops only), whiteboard, leave
 export default function Controls({
   micOn,
   cameraOn,
@@ -19,6 +20,8 @@ export default function Controls({
   showShare = false,
   sharing = false,
   shareBlockedBy = null,
+  boardOpen = false,
+  onToggleBoard,
   onToggleMic,
   onToggleCamera,
   onToggleSpeaker,
@@ -75,6 +78,15 @@ export default function Controls({
           <ScreenShareIcon />
         </button>
       )}
+
+      <button
+        className={`ctrl-btn ${boardOpen ? 'active' : ''}`}
+        onClick={onToggleBoard}
+        title={boardOpen ? 'Close the whiteboard' : 'Open the whiteboard'}
+        aria-label={boardOpen ? 'Close the whiteboard' : 'Open the whiteboard'}
+      >
+        <BoardIcon />
+      </button>
 
       <button
         className="ctrl-btn leave"

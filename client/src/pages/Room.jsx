@@ -16,6 +16,7 @@ import Controls from '../components/Controls.jsx';
 import VideoGrid from '../components/VideoGrid.jsx';
 import ChatPanel from '../components/ChatPanel.jsx';
 import FilePanel from '../components/FilePanel.jsx';
+import Whiteboard from '../components/Whiteboard.jsx';
 import DataChannelTest from '../components/DataChannelTest.jsx';
 import { describeConnectionState, isBusyState } from '../lib/webrtc.js';
 
@@ -37,6 +38,7 @@ export default function Room() {
   // screens, closed on phones. Only one panel is open at a time.
   const [sidePanel, setSidePanel] = useState(() => (window.innerWidth >= 900 ? 'people' : null));
   const togglePanel = (name) => setSidePanel((cur) => (cur === name ? null : name));
+  const [boardOpen, setBoardOpen] = useState(false);
 
   // 1) Check through the REST API that the room exists
   useEffect(() => {
@@ -273,6 +275,9 @@ export default function Room() {
                 </div>
               )}
 
+              {/* The whiteboard covers the video area but the videos stay mounted underneath,
+                  so everybody's audio keeps playing while the board is open */}
+              <div className="room-stage">
               <VideoGrid count={1 + visiblePeers.length}>
                 <VideoTile
                   stream={screenStream || localStream}
@@ -297,6 +302,8 @@ export default function Room() {
                   />
                 ))}
               </VideoGrid>
+              <Whiteboard open={boardOpen} onClose={() => setBoardOpen(false)} />
+              </div>
 
               <Controls
                 micOn={micOn}
@@ -311,6 +318,8 @@ export default function Room() {
                 sharing={sharing}
                 shareBlockedBy={remoteSharer ? remoteSharer.name : null}
                 onToggleShare={toggleScreenShare}
+                boardOpen={boardOpen}
+                onToggleBoard={() => setBoardOpen((open) => !open)}
                 onLeave={() => navigate('/', { replace: true })}
               />
             </>

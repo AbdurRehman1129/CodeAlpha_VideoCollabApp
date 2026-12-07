@@ -1034,3 +1034,58 @@ button.danger:hover:not(:disabled) {
   border: 1px solid var(--border);
   color: var(--text);
 }
+
+/* ---------- Phase 24: whiteboard ---------- */
+.room-stage {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.whiteboard {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+.whiteboard.open {
+  display: flex;
+}
+
+.board-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px 0;
+  flex-shrink: 0;
+}
+
+.board-tools {
+  display: flex;
+  gap: 8px;
+}
+
+.board-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+}
+
+.board-canvas {
+  background: #fff;
+  border-radius: 6px;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.4);
+  cursor: crosshair;
+  touch-action: none; /* the finger draws instead of scrolling or zooming the page */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
