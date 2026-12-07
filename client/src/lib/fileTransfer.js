@@ -1,20 +1,28 @@
-// File transfer over the WebRTC data channels (Phase 22: sending, Phase 23: receiving).
+// File transfer over the WebRTC data channels (Phase 22: sending, Phase 23: receiving,
+// Phase 30: end-to-end encryption).
 //
 // Wire protocol on one data channel (sender -> receiver):
-//   1. text  { type: 'file-start', id, name, size, mime, chunkSize, totalChunks }
-//   2. binary frames, each 16 KiB: [ 4 bytes transfer id ][ 4 bytes chunk index ][ payload ]
+//   1. text  { type: 'file-start', id, meta }
+//        meta = encryptText(roomKey, JSON { name, size, mime, chunkSize, totalChunks })
+//        so the file name, size and type are not readable on the wire either
+//   2. binary frames, each 16 KiB: [ 4 bytes transfer id ][ 4 bytes chunk index ][ encrypted ]
+//        encrypted = IV (12) + AES-GCM(chunk) + tag (16). The 8 byte header is authenticated
+//        (AAD), so a chunk cannot be moved to another position or another file.
 //   3. text  { type: 'file-end', id }
 //   or, if the sender gives up:  text { type: 'file-cancel', id }
 // The channel is reliable and ordered, so chunks arrive in order and none are lost.
+// The room key comes from the invite link (#key=...) and is never sent anywhere.
 //
 // Sending a big file must not freeze the page or flood the browser's send buffer:
 //   - the file is read from disk in blocks (never fully in memory)
 //   - before every frame we look at channel.bufferedAmount and wait for the
 //     'bufferedamountlow' event when too much data is queued (backpressure)
 
+import { decryptBytes, decryptText, encryptBytes, encryptText, ENCRYPTION_OVERHEAD } from './crypto.js';
+
 export const FRAME_SIZE = 16 * 1024; // size of every binary frame on the wire
 const HEADER_SIZE = 8;
-export const CHUNK_SIZE = FRAME_SIZE - HEADER_SIZE; // file bytes per frame
+export const CHUNK_SIZE = FRAME_SIZE - HEADER_SIZE - ENCRYPTION_OVERHEAD; // file bytes per frame
 const READ_BLOCK = CHUNK_SIZE * 16; // read about 256 KB from the file at a time
 const HIGH_WATER_MARK = 1024 * 1024; // pause sending when more than 1 MB is queued
 const LOW_WATER_MARK = 256 * 1024; // resume when the queue is below 256 KB
@@ -61,22 +69,31 @@ export const safeFileName = (name) => {
 
 export const newTransferId = () => crypto.getRandomValues(new Uint32Array(1))[0];
 
-export function encodeChunk(transferId, index, bytes) {
-  const frame = new Uint8Array(HEADER_SIZE + bytes.byteLength);
-  const view = new DataView(frame.buffer);
+// The 8 byte header of a frame: transfer id + chunk index. It is sent in the clear (the
+// receiver needs it to find the transfer) but authenticated by the encryption.
+export function chunkHeader(transferId, index) {
+  const header = new Uint8Array(HEADER_SIZE);
+  const view = new DataView(header.buffer);
   view.setUint32(0, transferId);
   view.setUint32(4, index);
-  frame.set(bytes, HEADER_SIZE);
+  return header;
+}
+
+export function encodeChunk(header, encrypted) {
+  const frame = new Uint8Array(HEADER_SIZE + encrypted.byteLength);
+  frame.set(header, 0);
+  frame.set(encrypted, HEADER_SIZE);
   return frame.buffer;
 }
 
 export function decodeChunk(buffer) {
-  if (!buffer || buffer.byteLength < HEADER_SIZE) return null;
+  if (!buffer || buffer.byteLength < HEADER_SIZE + ENCRYPTION_OVERHEAD) return null;
   const view = new DataView(buffer);
   return {
     transferId: view.getUint32(0),
     index: view.getUint32(4),
-    payload: new Uint8Array(buffer, HEADER_SIZE),
+    header: new Uint8Array(buffer, 0, HEADER_SIZE),
+    encrypted: new Uint8Array(buffer, HEADER_SIZE),
   };
 }
 
@@ -107,11 +124,11 @@ function waitForDrain(channel, signal) {
   });
 }
 
-// Send one file over one data channel.
+// Send one file over one data channel, encrypted with the room key.
 //   onProgress(sentBytes) is called after every block
 //   signal: an AbortSignal, to cancel
 // Resolves when the whole file has been handed to the channel.
-export async function sendFile(channel, file, { id, onProgress, signal } = {}) {
+export async function sendFile(channel, file, { id, key, onProgress, signal } = {}) {
   const check = () => {
     if (signal && signal.aborted) throw abortError();
     if (channel.readyState !== 'open') throw new Error('Connection closed');
@@ -119,10 +136,9 @@ export async function sendFile(channel, file, { id, onProgress, signal } = {}) {
 
   check();
   const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
-  channel.send(
+  const meta = await encryptText(
+    key,
     JSON.stringify({
-      type: 'file-start',
-      id,
       name: file.name,
       size: file.size,
       mime: file.type || 'application/octet-stream',
@@ -130,6 +146,8 @@ export async function sendFile(channel, file, { id, onProgress, signal } = {}) {
       totalChunks,
     })
   );
+  check();
+  channel.send(JSON.stringify({ type: 'file-start', id, meta }));
 
   try {
     let index = 0;
@@ -141,7 +159,10 @@ export async function sendFile(channel, file, { id, onProgress, signal } = {}) {
         if (channel.bufferedAmount > HIGH_WATER_MARK) await waitForDrain(channel, signal);
         check();
         const piece = block.subarray(pos, pos + CHUNK_SIZE);
-        channel.send(encodeChunk(id, index, piece));
+        const header = chunkHeader(id, index);
+        const encrypted = await encryptBytes(key, piece, header);
+        check();
+        channel.send(encodeChunk(header, encrypted));
         index += 1;
         sent += piece.byteLength;
       }
@@ -164,8 +185,9 @@ export async function sendFile(channel, file, { id, onProgress, signal } = {}) {
 // ---------- the object the UI talks to ----------
 //
 // Keeps the list of outgoing and incoming transfers.
-//   new FileTransfer({ getChannels, onChange })
+//   new FileTransfer({ getChannels, getKey, onChange })
 //     getChannels() -> [{ socketId, name, channel }]   data channels that are open right now
+//     getKey() -> CryptoKey | null                     the room key (Phase 30)
 //     onChange({ outgoing, incoming })                 called when the lists change
 //   sendFiles(files, targetId)  queue files; they are sent one after the other, to everyone
 //                               with an open channel, or only to targetId. Returns { errors }
@@ -175,8 +197,9 @@ export async function sendFile(channel, file, { id, onProgress, signal } = {}) {
 // Incoming files: the chunks are collected in memory; when the last one has arrived they are
 // joined into a Blob and the item gets a `url` the user can download.
 export default class FileTransfer {
-  constructor({ getChannels, onChange }) {
+  constructor({ getChannels, getKey, onChange }) {
     this.getChannels = getChannels;
+    this.getKey = getKey || (() => null);
     this.onChange = onChange;
     this.active = true;
     this.outgoing = new Map(); // id -> item
@@ -241,6 +264,10 @@ export default class FileTransfer {
     const list = Array.from(files || []);
     let queued = 0;
 
+    if (!this.getKey()) {
+      return { errors: ['No encryption key: open the room with the full invite link first'] };
+    }
+
     if (targetId && !this.getChannels().some((t) => t.socketId === targetId)) {
       return { errors: ['That person is not connected any more'] };
     }
@@ -299,6 +326,7 @@ export default class FileTransfer {
       targets.map((t, i) =>
         sendFile(t.channel, item.file, {
           id: item.id,
+          key: this.getKey(),
           signal: item.controller.signal,
           onProgress: (sent) => {
             sentPer[i] = sent;
@@ -351,6 +379,20 @@ export default class FileTransfer {
     item.chunks = null;
   }
 
+  // Decrypting is asynchronous, but chunks must be handled strictly in the order they arrived
+  // (and only after the file's details were decrypted). So every step of one incoming file
+  // goes through its own queue (item.chain).
+  enqueue(item, step) {
+    item.chain = item.chain
+      .then(() => (item.status === 'receiving' ? step() : undefined))
+      .catch((err) => {
+        if (item.status === 'receiving') {
+          this.failIncoming(item, 'error', err && err.message ? err.message : 'Could not receive the file');
+        }
+      })
+      .then(() => this.scheduleFlush());
+  }
+
   handleControl(from, senderName, text) {
     let msg;
     try {
@@ -362,8 +404,7 @@ export default class FileTransfer {
 
     if (msg.type === 'file-start') {
       const validId = Number.isInteger(msg.id) && msg.id >= 0 && msg.id <= 0xffffffff;
-      const validSize = Number.isInteger(msg.size) && msg.size > 0;
-      if (!validId || !validSize || typeof msg.name !== 'string') return;
+      if (!validId || typeof msg.meta !== 'string' || msg.meta.length > 4000) return;
 
       const key = `${from}:${msg.id}`;
       if (this.incoming.has(key)) return;
@@ -372,14 +413,15 @@ export default class FileTransfer {
       if (receiving.filter((i) => i.from === from).length >= MAX_INCOMING_PER_SENDER) {
         return; // someone is flooding us
       }
+      // The name and size are still encrypted: show a placeholder until they are decrypted
       const item = {
         key,
         from,
         fromName: senderName,
         id: msg.id,
-        name: safeFileName(msg.name),
-        size: msg.size,
-        mime: cleanMime(msg.mime),
+        name: 'Incoming file',
+        size: 0,
+        mime: 'application/octet-stream',
         received: 0,
         nextIndex: 0,
         chunks: [],
@@ -387,16 +429,35 @@ export default class FileTransfer {
         seen: false,
         status: 'receiving', // receiving | done | cancelled | error
         error: '',
+        chain: Promise.resolve(),
       };
-      const receivingBytes = receiving.reduce((sum, i) => sum + i.size, 0);
-      if (msg.size > MAX_FILE_SIZE) {
-        this.failIncoming(item, 'error', 'File is too big');
-      } else if (receivingBytes + msg.size > MAX_INCOMING_TOTAL) {
-        this.failIncoming(item, 'error', 'Too many files arriving at once');
-      }
       this.incoming.set(key, item);
       this.trim(this.incoming);
       this.flush();
+
+      this.enqueue(item, async () => {
+        const roomKey = this.getKey();
+        if (!roomKey) throw new Error('No encryption key for this room');
+        let meta;
+        try {
+          meta = JSON.parse(await decryptText(roomKey, msg.meta));
+        } catch {
+          throw new Error('Could not decrypt the file (different room key?)');
+        }
+        if (!meta || !Number.isInteger(meta.size) || meta.size <= 0 || typeof meta.name !== 'string') {
+          throw new Error('Invalid file details');
+        }
+        item.name = safeFileName(meta.name);
+        item.size = meta.size;
+        item.mime = cleanMime(meta.mime);
+        const others = Array.from(this.incoming.values()).filter(
+          (i) => i !== item && i.status === 'receiving'
+        );
+        const receivingBytes = others.reduce((sum, i) => sum + i.size, 0);
+        if (meta.size > MAX_FILE_SIZE) throw new Error('File is too big');
+        if (receivingBytes + meta.size > MAX_INCOMING_TOTAL) throw new Error('Too many files arriving at once');
+        this.flush();
+      });
       return;
     }
 
@@ -404,15 +465,17 @@ export default class FileTransfer {
     if (!item || item.status !== 'receiving') return;
 
     if (msg.type === 'file-end') {
-      if (item.received === item.size) {
-        // All chunks are here: join them into one file
-        item.url = URL.createObjectURL(new Blob(item.chunks, { type: item.mime }));
-        item.chunks = null;
-        item.status = 'done';
-      } else {
-        this.failIncoming(item, 'error', `Incomplete file (${item.received} of ${item.size} bytes)`);
-      }
-      this.flush();
+      this.enqueue(item, async () => {
+        if (item.received === item.size) {
+          // All chunks are here: join them into one file
+          item.url = URL.createObjectURL(new Blob(item.chunks, { type: item.mime }));
+          item.chunks = null;
+          item.status = 'done';
+        } else {
+          this.failIncoming(item, 'error', `Incomplete file (${item.received} of ${item.size} bytes)`);
+        }
+        this.flush();
+      });
     } else if (msg.type === 'file-cancel') {
       this.failIncoming(item, 'cancelled', '');
       this.flush();
@@ -430,13 +493,16 @@ export default class FileTransfer {
       return this.flush();
     }
     item.nextIndex += 1;
-    item.received += chunk.payload.byteLength;
-    if (item.received > item.size) {
-      this.failIncoming(item, 'error', 'More data than announced');
-      return this.flush();
-    }
-    item.chunks.push(chunk.payload);
-    this.scheduleFlush();
+
+    this.enqueue(item, async () => {
+      const roomKey = this.getKey();
+      if (!roomKey) throw new Error('No encryption key for this room');
+      // The header is the AAD: a chunk that was moved or changed does not decrypt
+      const plain = await decryptBytes(roomKey, chunk.encrypted, chunk.header);
+      item.received += plain.byteLength;
+      if (item.received > item.size) throw new Error('More data than announced');
+      item.chunks.push(plain);
+    });
     return undefined;
   }
 

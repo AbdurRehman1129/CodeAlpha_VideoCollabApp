@@ -13,7 +13,10 @@
 //
 // Needs a secure context (https:// or localhost), like the camera does.
 
-const IV_BYTES = 12;
+export const IV_BYTES = 12;
+const TAG_BYTES = 16;
+// Every encrypted message is this many bytes longer than the original
+export const ENCRYPTION_OVERHEAD = IV_BYTES + TAG_BYTES;
 const KEY_BITS = 256;
 const ALGORITHM = 'AES-GCM';
 
@@ -76,9 +79,13 @@ export async function importKey(text) {
 // ----- bytes -----
 
 // -> Uint8Array: IV + ciphertext
-export async function encryptBytes(key, data) {
+// aad (optional): extra data that is NOT encrypted but IS authenticated. Decryption only works
+// if the receiver passes the same aad. File chunks use it to bind each chunk to its transfer
+// id and position, so chunks cannot be swapped, reordered or moved to another file.
+export async function encryptBytes(key, data, aad) {
   const iv = globalThis.crypto.getRandomValues(new Uint8Array(IV_BYTES));
-  const encrypted = await subtle().encrypt({ name: ALGORITHM, iv }, key, toBytes(data));
+  const params = aad ? { name: ALGORITHM, iv, additionalData: toBytes(aad) } : { name: ALGORITHM, iv };
+  const encrypted = await subtle().encrypt(params, key, toBytes(data));
   const out = new Uint8Array(IV_BYTES + encrypted.byteLength);
   out.set(iv, 0);
   out.set(new Uint8Array(encrypted), IV_BYTES);
@@ -87,12 +94,13 @@ export async function encryptBytes(key, data) {
 
 // Input: what encryptBytes returned. -> Uint8Array. Throws if the key is wrong or the data
 // was changed.
-export async function decryptBytes(key, data) {
+export async function decryptBytes(key, data, aad) {
   const bytes = toBytes(data);
-  if (bytes.length < IV_BYTES + 16) throw new Error('Encrypted data is too short');
+  if (bytes.length < ENCRYPTION_OVERHEAD) throw new Error('Encrypted data is too short');
   const iv = bytes.subarray(0, IV_BYTES);
+  const params = aad ? { name: ALGORITHM, iv, additionalData: toBytes(aad) } : { name: ALGORITHM, iv };
   try {
-    const plain = await subtle().decrypt({ name: ALGORITHM, iv }, key, bytes.subarray(IV_BYTES));
+    const plain = await subtle().decrypt(params, key, bytes.subarray(IV_BYTES));
     return new Uint8Array(plain);
   } catch {
     throw new Error('Could not decrypt (wrong key or damaged data)');

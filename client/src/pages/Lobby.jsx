@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import api from '../api/axios.js';
 import { exportKey, generateRoomKey } from '../lib/crypto.js';
-import { extractKeyText } from '../lib/roomKey.js';
+import { extractKeyText, forgetStoredKey } from '../lib/roomKey.js';
 
 // Accepts a plain room ID or a full invite link and returns just the room ID
 const extractRoomId = (input) => {
@@ -50,6 +50,9 @@ export default function Lobby() {
       await api.get(`/rooms/${roomId}`); // make sure it exists
       // An invite link carries the key; a plain room ID does not (the room asks for it)
       const keyText = /\/room\//i.test(joinInput) ? extractKeyText(joinInput) : '';
+      // A plain room ID must not reuse a key this tab remembers from an earlier visit: the
+      // person has to bring the key (the invite link), exactly like a new device would.
+      if (!keyText) forgetStoredKey(roomId);
       navigate(`/room/${roomId}${keyText ? `#key=${keyText}` : ''}`);
     } catch (err) {
       setError(err.response?.data?.message || 'Could not join the room');

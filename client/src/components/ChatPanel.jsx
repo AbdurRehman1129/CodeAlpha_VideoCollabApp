@@ -109,12 +109,15 @@ export default function ChatPanel({ open, messages, onSend, onClose, labelFor, k
     }
   };
   // The box grows with the text (up to the CSS max-height)
+  // It must also run when the panel is (re)opened: while the panel is closed it is hidden and
+  // the browser reports a height of 0, which used to leave a tiny box until the next keystroke.
   useLayoutEffect(() => {
     const el = inputRef.current;
-    if (!el) return;
+    if (!el || !open) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
-  }, [text]);
+    const height = el.scrollHeight;
+    el.style.height = height > 0 ? `${Math.min(height, 120)}px` : '';
+  }, [text, open, hasKey]);
 
   const onKeyDown = (e) => {
     if (touch) return; // phones: Enter = new line, use the Send button

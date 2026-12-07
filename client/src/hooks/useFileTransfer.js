@@ -5,14 +5,21 @@ const EMPTY = { outgoing: [], incoming: [] };
 
 // React wrapper around FileTransfer (see lib/fileTransfer.js).
 // Returns { outgoing, incoming, sendFiles(files, targetId), cancel(id), clearFinished(), markSeen() }
+// Phase 30: roomKey (CryptoKey) encrypts every file chunk and the file details.
 // Call it after usePeers: it needs getOpenChannels, onData and the peers list from there.
-export default function useFileTransfer({ enabled, getOpenChannels, onData, peers }) {
+export default function useFileTransfer({ enabled, getOpenChannels, onData, peers, roomKey }) {
   const [state, setState] = useState(EMPTY);
   const transferRef = useRef(null);
+  const keyRef = useRef(roomKey); // always the latest key, without recreating the transfer
+  keyRef.current = roomKey;
 
   useEffect(() => {
     if (!enabled) return undefined;
-    const transfer = new FileTransfer({ getChannels: getOpenChannels, onChange: setState });
+    const transfer = new FileTransfer({
+      getChannels: getOpenChannels,
+      getKey: () => keyRef.current,
+      onChange: setState,
+    });
     transferRef.current = transfer;
     const unsubscribe = onData((message) => transfer.handleData(message));
     return () => {

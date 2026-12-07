@@ -39,5 +39,12 @@ const imported = await importKey(exported);
 check('imported key decrypts what the original encrypted', (await decryptText(imported, enc)) === text);
 check('invalid keys are rejected', await throws(() => importKey('abc')) && await throws(() => importKey('')) && await throws(() => importKey('!'.repeat(43))));
 
+// additional authenticated data (used by file chunks)
+const aad = new Uint8Array([0, 0, 0, 7, 0, 0, 0, 1]);
+const withAad = await encryptBytes(key, bytes, aad);
+check('AAD: decrypts with the same AAD', (await decryptBytes(key, withAad, aad)).length === bytes.length);
+check('AAD: fails with different AAD', await throws(() => decryptBytes(key, withAad, new Uint8Array([0, 0, 0, 7, 0, 0, 0, 2]))));
+check('AAD: fails without AAD', await throws(() => decryptBytes(key, withAad)));
+
 console.log(failed === 0 ? '\nAll checks passed' : `\n${failed} check(s) failed`);
 process.exit(failed === 0 ? 0 : 1);

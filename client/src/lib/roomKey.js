@@ -32,6 +32,14 @@ export function storeKey(roomId, keyText) {
 }
 
 // Make sure the address bar contains the key, so "Copy link" always gives a full invite
+export function forgetStoredKey(roomId) {
+  try {
+    sessionStorage.removeItem(storageKey(roomId));
+  } catch {
+    /* nothing to forget */
+  }
+}
+
 export function putKeyInUrl(keyText) {
   if (extractKeyText(window.location.hash) === keyText) return;
   const { pathname, search } = window.location;

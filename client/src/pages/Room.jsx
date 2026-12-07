@@ -136,7 +136,13 @@ export default function Room() {
   }, [boardOpen]);
 
   // File sharing over the data channels
-  const files = useFileTransfer({ enabled: socketEnabled, getOpenChannels, onData, peers });
+  const files = useFileTransfer({
+    enabled: socketEnabled,
+    getOpenChannels,
+    onData,
+    peers,
+    roomKey,
+  });
   // Badge on the Files button: files arriving now + finished files not looked at yet
   const newFileCount = files.incoming.filter(
     (f) => f.status === 'receiving' || (f.status === 'done' && !f.seen)

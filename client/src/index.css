@@ -1188,6 +1188,7 @@ button.danger:hover:not(:disabled) {
 
 /* ---------- Phase 29: end-to-end encrypted chat ---------- */
 .e2e-label {
+  flex: 1;
   display: inline-flex;
   align-items: center;
   gap: 4px;

@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { formatBytes, MAX_FILE_SIZE } from '../lib/fileTransfer.js';
+import { LockIcon } from './icons.jsx';
 
 const percent = (value, total) => (total > 0 ? Math.min(100, Math.round((value / total) * 100)) : 0);
 
@@ -94,6 +95,9 @@ export default function FilePanel({
     >
       <div className="chat-header">
         <h3>Files</h3>
+        <span className="e2e-label" title="Files are encrypted in your browser before they are sent">
+          <LockIcon size={14} /> End-to-end encrypted
+        </span>
         <button className="secondary small-btn" onClick={onClose} aria-label="Close files">
           Close
         </button>
