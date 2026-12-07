@@ -1,136 +1,368 @@
 import { useCallback, useEffect, useRef } from 'react';
 import {
-  boardSize,
   DEFAULT_COLOR,
   DEFAULT_SIZE,
   drawEnd,
   drawLatest,
+  drawStroke,
   movedEnough,
-  pointFromEvent,
-  redraw,
 } from '../lib/whiteboardDraw.js';
+import {
+  applyView,
+  clampView,
+  clipToBoard,
+  DEFAULT_VIEW,
+  fitLayout,
+  panBy,
+  pinchView,
+  screenToBoardClamped,
+  zoomAt,
+} from '../lib/whiteboardView.js';
+import { applyDraw, createStore, StrokeSender, trimStore } from '../lib/whiteboardSync.js';
 
 const newStrokeId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+const ZOOM_STEP = 1.4;
 
-// Whiteboard (Phase 24: drawing on your own screen).
-// It stays mounted while hidden, so what you drew is still there when you open it again.
+// Whiteboard (Phase 25: shared live, with zoom and move).
 //
-// Pixel size of the board changes with the window, but the strokes are stored in
-// normalised 0..1 coordinates (see lib/whiteboardDraw.js), so a resize or a phone rotation
-// only redraws them at the new size.
-export default function Whiteboard({ open, onClose }) {
+//  - Drawing: one finger, the mouse (left button) or a pen.
+//  - Phones: two fingers zoom and move the board, so even an upright phone gets a big drawing
+//    area. Laptop: Ctrl + mouse wheel (or trackpad pinch) zooms, the wheel moves, right mouse
+//    button drag moves, and the +/- buttons work too.
+//  - Strokes are stored and sent in normalised 0..1 coordinates, so zooming and screen size
+//    only change how the same drawing is looked at.
+// The component stays mounted while hidden: strokes from other people keep arriving.
+export default function Whiteboard({ open, onClose, sendDraw, subscribeDraw }) {
   const stageRef = useRef(null);
   const canvasRef = useRef(null);
-  const strokesRef = useRef([]); // every finished or running stroke
-  const currentRef = useRef(null); // the stroke being drawn right now
-  const pointerRef = useRef(null); // id of the finger/mouse that is drawing
-  const sizeRef = useRef({ width: 0, height: 0 }); // board size in CSS pixels
+  const storeRef = useRef(createStore()); // every stroke on the board, mine and remote
+  const viewRef = useRef({ ...DEFAULT_VIEW });
+  const layoutRef = useRef({ stageW: 0, stageH: 0, bw: 0, bh: 0 });
+  const openRef = useRef(open);
+  openRef.current = open;
+  const portraitRef = useRef(null);
+  const frameRef = useRef(0);
 
-  const getCtx = () => (canvasRef.current ? canvasRef.current.getContext('2d') : null);
+  const senderRef = useRef(null);
+  const strokeRef = useRef(null); // the stroke I am drawing right now
+  const drawPointerRef = useRef(null); // id of the finger/mouse that draws
+  const pointersRef = useRef(new Map()); // all touching pointers: id -> { x, y } (canvas pixels)
+  const gestureRef = useRef(null); // running two-finger gesture
+  const panRef = useRef(null); // running mouse drag-move
+  const lockRef = useRef(false); // after a gesture: no drawing until every finger is lifted
 
-  // Fit the board into the free space, make the canvas sharp on retina screens, redraw
+  const dpr = () => window.devicePixelRatio || 1;
+
+  // ----- painting -----
+
+  // Draw the newest piece of a stroke on top of what is there (no full redraw)
+  const paintLatest = (stroke, done) => {
+    const canvas = canvasRef.current;
+    const layout = layoutRef.current;
+    if (!canvas || !layout.bw || !openRef.current) return;
+    const ctx = canvas.getContext('2d');
+    ctx.save();
+    applyView(ctx, viewRef.current, layout, dpr());
+    clipToBoard(ctx, layout);
+    drawLatest(ctx, stroke, layout.bw, layout.bh);
+    if (done) drawEnd(ctx, stroke, layout.bw, layout.bh);
+    ctx.restore();
+  };
+
+  // Clear everything and draw the board and all strokes at the current zoom
+  const paintAll = useCallback(() => {
+    const canvas = canvasRef.current;
+    const layout = layoutRef.current;
+    if (!canvas || !layout.bw) return;
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    applyView(ctx, viewRef.current, layout, dpr());
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, layout.bw, layout.bh);
+    ctx.save();
+    clipToBoard(ctx, layout);
+    storeRef.current.strokes.forEach((stroke) => drawStroke(ctx, stroke, layout.bw, layout.bh));
+    ctx.restore();
+  }, []);
+
+  // At most one repaint per screen frame while zooming/moving
+  const schedulePaint = useCallback(() => {
+    if (frameRef.current) return;
+    frameRef.current = requestAnimationFrame(() => {
+      frameRef.current = 0;
+      paintAll();
+    });
+  }, [paintAll]);
+
+  const setView = useCallback(
+    (view) => {
+      viewRef.current = clampView(view, layoutRef.current);
+      schedulePaint();
+    },
+    [schedulePaint]
+  );
+
+  // ----- size of the screen area -----
+
   const layout = useCallback(() => {
     const stage = stageRef.current;
     const canvas = canvasRef.current;
     if (!stage || !canvas) return;
-    const { width, height } = boardSize(stage.clientWidth, stage.clientHeight);
-    if (width < 10 || height < 10) return; // hidden or not laid out yet
+    const stageW = stage.clientWidth;
+    const stageH = stage.clientHeight;
+    if (stageW < 20 || stageH < 20) return; // hidden or not laid out yet
 
-    const dpr = window.devicePixelRatio || 1;
-    canvas.style.width = `${width}px`;
-    canvas.style.height = `${height}px`;
-    canvas.width = Math.round(width * dpr); // resizing the canvas also clears it
-    canvas.height = Math.round(height * dpr);
-    sizeRef.current = { width, height };
+    const ratio = dpr();
+    canvas.width = Math.round(stageW * ratio); // resizing also clears the canvas
+    canvas.height = Math.round(stageH * ratio);
+    layoutRef.current = fitLayout(stageW, stageH);
 
-    const ctx = canvas.getContext('2d');
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); // from here on we draw in CSS pixels
-    redraw(ctx, strokesRef.current, width, height);
-  }, []);
+    // Phone rotated: start again with the whole board in view. Otherwise keep the zoom.
+    const portrait = stageH > stageW;
+    if (portraitRef.current !== null && portraitRef.current !== portrait) {
+      viewRef.current = { ...DEFAULT_VIEW };
+    }
+    portraitRef.current = portrait;
+    viewRef.current = clampView(viewRef.current, layoutRef.current);
+    paintAll();
+  }, [paintAll]);
 
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return undefined;
-    const observer = new ResizeObserver(layout); // window resize, rotation, panels opening
+    const observer = new ResizeObserver(layout); // resize, rotation, side panels opening
     observer.observe(stage);
     layout();
     return () => observer.disconnect();
   }, [layout]);
 
-  // The board was just shown: the stage has a size now
+  // The board was just shown: draw what arrived while it was hidden
   useEffect(() => {
     if (open) layout();
   }, [open, layout]);
 
-  // ----- drawing -----
+  // ----- sending my strokes / receiving the others' -----
 
-  const toPoint = (event) => pointFromEvent(event.clientX, event.clientY, canvasRef.current.getBoundingClientRect());
+  useEffect(() => {
+    const sender = new StrokeSender((message) => sendDraw(message));
+    senderRef.current = sender;
+    return () => {
+      sender.destroy();
+      senderRef.current = null;
+    };
+  }, [sendDraw]);
+
+  useEffect(
+    () =>
+      subscribeDraw((message) => {
+        const result = applyDraw(storeRef.current, message);
+        if (!result) return;
+        const { stroke, points, done } = result;
+        points.forEach((point) => {
+          stroke.points.push(point);
+          paintLatest(stroke, false);
+        });
+        if (done) {
+          stroke.done = true;
+          paintLatest(stroke, true);
+        }
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [subscribeDraw]
+  );
+
+  // ----- helpers for pointer events -----
+
+  const localPoint = (event) => {
+    const rect = canvasRef.current.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  };
+
+  const toBoard = (event) => {
+    const p = localPoint(event);
+    return screenToBoardClamped(p.x, p.y, viewRef.current, layoutRef.current);
+  };
+
+  // Screen-pixel size of the board right now (to ignore tiny movements)
+  const boardPixels = () => ({
+    width: layoutRef.current.bw * viewRef.current.zoom,
+    height: layoutRef.current.bh * viewRef.current.zoom,
+  });
+
+  const finishStroke = () => {
+    const stroke = strokeRef.current;
+    if (!stroke) return;
+    paintLatest(stroke, true);
+    if (senderRef.current) senderRef.current.end();
+    strokeRef.current = null;
+    drawPointerRef.current = null;
+  };
+
+  const startGesture = () => {
+    finishStroke(); // a second finger means: zoom, not draw
+    lockRef.current = true;
+    const [a, b] = Array.from(pointersRef.current.values());
+    gestureRef.current = {
+      initView: { ...viewRef.current },
+      initMid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+      initDist: Math.hypot(a.x - b.x, a.y - b.y),
+    };
+  };
+
+  // ----- pointer events -----
 
   const onPointerDown = (e) => {
-    if (pointerRef.current !== null) return; // already drawing with another finger
-    if (e.pointerType === 'mouse' && e.button !== 0) return; // left button only
-    const ctx = getCtx();
-    if (!ctx) return;
+    const canvas = canvasRef.current;
+    if (!canvas || !layoutRef.current.bw) return;
+    canvas.setPointerCapture(e.pointerId); // keep receiving moves outside the canvas
 
-    e.currentTarget.setPointerCapture(e.pointerId); // keep receiving moves outside the canvas
-    pointerRef.current = e.pointerId;
+    // Mouse: right or middle button drags the board around
+    if (e.pointerType === 'mouse' && e.button !== 0) {
+      const p = localPoint(e);
+      panRef.current = { id: e.pointerId, x: p.x, y: p.y, view: { ...viewRef.current } };
+      return;
+    }
 
-    const stroke = { id: newStrokeId(), color: DEFAULT_COLOR, size: DEFAULT_SIZE, points: [toPoint(e)] };
-    currentRef.current = stroke;
-    strokesRef.current.push(stroke);
-    drawLatest(ctx, stroke, sizeRef.current.width, sizeRef.current.height);
+    pointersRef.current.set(e.pointerId, localPoint(e));
+    if (pointersRef.current.size >= 2) {
+      if (!gestureRef.current) startGesture();
+      return;
+    }
+    if (lockRef.current || drawPointerRef.current !== null) return;
+
+    drawPointerRef.current = e.pointerId;
+    const stroke = {
+      id: newStrokeId(),
+      color: DEFAULT_COLOR,
+      size: DEFAULT_SIZE,
+      points: [toBoard(e)],
+    };
+    strokeRef.current = stroke;
+    storeRef.current.strokes.push(stroke);
+    trimStore(storeRef.current);
+    paintLatest(stroke, false);
+    if (senderRef.current) senderRef.current.begin(stroke);
   };
 
   const onPointerMove = (e) => {
-    const stroke = currentRef.current;
-    if (!stroke || e.pointerId !== pointerRef.current) return;
-    const ctx = getCtx();
-    const { width, height } = sizeRef.current;
+    // Mouse drag-move
+    const pan = panRef.current;
+    if (pan && pan.id === e.pointerId) {
+      const p = localPoint(e);
+      const { view } = pan;
+      viewRef.current = panBy(view, layoutRef.current, pan.x - p.x, pan.y - p.y);
+      schedulePaint();
+      return;
+    }
 
+    if (pointersRef.current.has(e.pointerId)) pointersRef.current.set(e.pointerId, localPoint(e));
+
+    // Two fingers: zoom and move
+    const gesture = gestureRef.current;
+    if (gesture) {
+      if (pointersRef.current.size >= 2) {
+        const [a, b] = Array.from(pointersRef.current.values());
+        const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        viewRef.current = pinchView(gesture.initView, layoutRef.current, gesture.initMid, mid, gesture.initDist, dist);
+        schedulePaint();
+      }
+      return;
+    }
+
+    // One finger / mouse: draw
+    const stroke = strokeRef.current;
+    if (!stroke || e.pointerId !== drawPointerRef.current) return;
+    const { width, height } = boardPixels();
     // The browser can batch several positions into one event: use them all for smooth lines
     const events = e.nativeEvent.getCoalescedEvents ? e.nativeEvent.getCoalescedEvents() : [];
     (events.length ? events : [e.nativeEvent]).forEach((ev) => {
-      const point = toPoint(ev);
+      const point = toBoard(ev);
       const last = stroke.points[stroke.points.length - 1];
       if (!movedEnough(last, point, width, height)) return;
       stroke.points.push(point);
-      drawLatest(ctx, stroke, width, height);
+      paintLatest(stroke, false);
     });
+    if (senderRef.current) senderRef.current.touch();
   };
 
-  const endStroke = (e) => {
-    const stroke = currentRef.current;
-    if (!stroke || e.pointerId !== pointerRef.current) return;
-    const ctx = getCtx();
-    const { width, height } = sizeRef.current;
-
-    if (e.type === 'pointerup') {
-      const point = toPoint(e);
-      const last = stroke.points[stroke.points.length - 1];
-      if (movedEnough(last, point, width, height)) {
-        stroke.points.push(point);
-        drawLatest(ctx, stroke, width, height);
-      }
+  const onPointerUp = (e) => {
+    if (panRef.current && panRef.current.id === e.pointerId) {
+      panRef.current = null;
+      return;
     }
-    drawEnd(ctx, stroke, width, height);
-    currentRef.current = null;
-    pointerRef.current = null;
+    pointersRef.current.delete(e.pointerId);
+
+    if (gestureRef.current) {
+      if (pointersRef.current.size < 2) gestureRef.current = null;
+    } else if (strokeRef.current && e.pointerId === drawPointerRef.current) {
+      const stroke = strokeRef.current;
+      if (e.type === 'pointerup') {
+        const { width, height } = boardPixels();
+        const point = toBoard(e);
+        if (movedEnough(stroke.points[stroke.points.length - 1], point, width, height)) {
+          stroke.points.push(point);
+          paintLatest(stroke, false);
+        }
+      }
+      finishStroke();
+    }
+    if (pointersRef.current.size === 0) lockRef.current = false;
   };
+
+  // Mouse wheel / trackpad: Ctrl + wheel (and trackpad pinch) zooms, plain wheel moves.
+  // It must be a native listener: React's wheel handler cannot call preventDefault.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return undefined;
+    const onWheel = (e) => {
+      e.preventDefault();
+      if (!layoutRef.current.bw) return;
+      const rect = canvas.getBoundingClientRect();
+      if (e.ctrlKey || e.metaKey) {
+        const factor = Math.exp(-e.deltaY * 0.01);
+        setView(zoomAt(viewRef.current, layoutRef.current, e.clientX - rect.left, e.clientY - rect.top, factor));
+      } else {
+        setView(panBy(viewRef.current, layoutRef.current, e.deltaX, e.deltaY));
+      }
+    };
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', onWheel);
+  }, [setView]);
+
+  // ----- toolbar -----
+
+  const zoomButton = (factor) => {
+    const { stageW, stageH } = layoutRef.current;
+    setView(zoomAt(viewRef.current, layoutRef.current, stageW / 2, stageH / 2, factor));
+  };
+
+  const fitBoard = () => setView({ ...DEFAULT_VIEW });
 
   const clearBoard = () => {
-    strokesRef.current = [];
-    currentRef.current = null;
-    pointerRef.current = null;
-    const { width, height } = sizeRef.current;
-    const ctx = getCtx();
-    if (ctx && width) ctx.clearRect(0, 0, width, height);
+    finishStroke();
+    storeRef.current = createStore();
+    paintAll();
   };
 
   return (
     <section className={`whiteboard ${open ? 'open' : ''}`} aria-label="Whiteboard">
       <div className="board-toolbar">
-        <strong>Whiteboard</strong>
+        <div className="board-title">
+          <strong>Whiteboard</strong>
+          <span className="muted small-text board-hint">Two fingers: zoom and move</span>
+        </div>
         <div className="board-tools">
+          <button className="secondary small-btn" onClick={() => zoomButton(1 / ZOOM_STEP)} aria-label="Zoom out">
+            -
+          </button>
+          <button className="secondary small-btn" onClick={() => zoomButton(ZOOM_STEP)} aria-label="Zoom in">
+            +
+          </button>
+          <button className="secondary small-btn" onClick={fitBoard}>
+            Fit
+          </button>
           <button className="secondary small-btn" onClick={clearBoard}>
             Clear
           </button>
@@ -145,8 +377,9 @@ export default function Whiteboard({ open, onClose }) {
           className="board-canvas"
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
-          onPointerUp={endStroke}
-          onPointerCancel={endStroke}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
+          onContextMenu={(e) => e.preventDefault()}
         />
       </div>
     </section>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import api from '../api/axios.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -8,6 +8,7 @@ import usePeers from '../hooks/usePeers.js';
 import useScreenShare from '../hooks/useScreenShare.js';
 import useChat from '../hooks/useChat.js';
 import useFileTransfer from '../hooks/useFileTransfer.js';
+import useWhiteboardSocket from '../hooks/useWhiteboardSocket.js';
 import useLeaveOnUnload from '../hooks/useLeaveOnUnload.js';
 import usePersistentState from '../hooks/usePersistentState.js';
 import { getSocket } from '../socket/socket.js';
@@ -105,6 +106,23 @@ export default function Room() {
 
   // Text chat (listens even while the panel is closed, for the unread badge)
   const { messages, unread, send: sendChat } = useChat(socketEnabled, sidePanel === 'chat');
+
+  // Whiteboard strokes from the others (listens even while the board is closed)
+  const { sendDraw, subscribeDraw } = useWhiteboardSocket(socketEnabled);
+  // A dot on the pencil button when somebody draws while my board is closed
+  const [boardActivity, setBoardActivity] = useState(false);
+  const boardOpenRef = useRef(false);
+  boardOpenRef.current = boardOpen;
+  useEffect(
+    () =>
+      subscribeDraw(() => {
+        if (!boardOpenRef.current) setBoardActivity(true);
+      }),
+    [subscribeDraw]
+  );
+  useEffect(() => {
+    if (boardOpen) setBoardActivity(false);
+  }, [boardOpen]);
 
   // File sharing over the data channels
   const files = useFileTransfer({ enabled: socketEnabled, getOpenChannels, onData, peers });
@@ -302,7 +320,12 @@ export default function Room() {
                   />
                 ))}
               </VideoGrid>
-              <Whiteboard open={boardOpen} onClose={() => setBoardOpen(false)} />
+              <Whiteboard
+                open={boardOpen}
+                onClose={() => setBoardOpen(false)}
+                sendDraw={sendDraw}
+                subscribeDraw={subscribeDraw}
+              />
               </div>
 
               <Controls
@@ -319,6 +342,7 @@ export default function Room() {
                 shareBlockedBy={remoteSharer ? remoteSharer.name : null}
                 onToggleShare={toggleScreenShare}
                 boardOpen={boardOpen}
+                boardActivity={boardActivity}
                 onToggleBoard={() => setBoardOpen((open) => !open)}
                 onLeave={() => navigate('/', { replace: true })}
               />

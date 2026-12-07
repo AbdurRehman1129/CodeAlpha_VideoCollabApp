@@ -1,0 +1,127 @@
+// Whiteboard networking helpers (Phase 25). Pure logic, no React and no socket here.
+
+export const SEND_INTERVAL_MS = 16; // about 60 messages per second at most
+const MAX_POINTS_PER_MESSAGE = 100; // the server accepts at most this many
+const MAX_POINTS_PER_STROKE = 20000;
+export const MAX_STROKES = 3000; // oldest strokes are dropped beyond this (memory)
+
+const COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
+const clamp01 = (n) => Math.min(1, Math.max(0, n));
+
+// Sends the stroke I am drawing to the others in small pieces.
+// Several points that appear within 16 ms travel in ONE message (throttling), and the last
+// message of a stroke carries done: true.
+export class StrokeSender {
+  constructor(send) {
+    this.send = send; // send({ strokeId, color, size, points, done })
+    this.stroke = null;
+    this.sentCount = 0;
+    this.timer = null;
+  }
+
+  begin(stroke) {
+    this.end(); // finish the previous stroke first
+    this.stroke = stroke;
+    this.sentCount = 0;
+    this.schedule();
+  }
+
+  // A point was added to the stroke: send it soon
+  touch() {
+    if (this.stroke) this.schedule();
+  }
+
+  schedule() {
+    if (this.timer) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.flush(false);
+    }, SEND_INTERVAL_MS);
+  }
+
+  flush(done) {
+    const stroke = this.stroke;
+    if (!stroke) return;
+    const total = stroke.points.length;
+    // Normally one message; several only if a lot of points piled up
+    do {
+      const next = Math.min(total, this.sentCount + MAX_POINTS_PER_MESSAGE);
+      const points = stroke.points.slice(this.sentCount, next);
+      const last = next >= total;
+      if (points.length > 0 || (done && last)) {
+        this.send({
+          strokeId: stroke.id,
+          color: stroke.color,
+          size: stroke.size,
+          points,
+          done: done && last,
+        });
+      }
+      this.sentCount = next;
+    } while (this.sentCount < total);
+  }
+
+  // The finger was lifted: send what is left, marked as finished
+  end() {
+    if (!this.stroke) return;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    this.flush(true);
+    this.stroke = null;
+  }
+
+  destroy() {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    this.stroke = null;
+  }
+}
+
+// The list of strokes on the board, local and remote
+export const createStore = () => ({ strokes: [], remote: new Map() });
+
+// Keep memory bounded: drop the oldest strokes
+export function trimStore(store) {
+  while (store.strokes.length > MAX_STROKES) {
+    const removed = store.strokes.shift();
+    if (removed.key) store.remote.delete(removed.key);
+  }
+}
+
+// A 'draw' message from someone else arrived. Find (or create) the stroke it belongs to and
+// return the NEW points to draw. The caller adds them to stroke.points one by one and draws.
+// Returns null for messages that make no sense.
+export function applyDraw(store, msg) {
+  if (!msg || typeof msg.socketId !== 'string' || typeof msg.strokeId !== 'string') return null;
+  if (typeof msg.color !== 'string' || !COLOR_PATTERN.test(msg.color)) return null;
+  if (typeof msg.size !== 'number' || !Number.isFinite(msg.size)) return null;
+  if (!Array.isArray(msg.points)) return null;
+
+  const key = `${msg.socketId}:${msg.strokeId}`;
+  let stroke = store.remote.get(key);
+  if (!stroke) {
+    stroke = {
+      id: key,
+      key,
+      color: msg.color,
+      size: Math.min(100, Math.max(1, msg.size)),
+      points: [],
+      done: false,
+    };
+    store.remote.set(key, stroke);
+    store.strokes.push(stroke);
+    trimStore(store);
+  }
+  if (stroke.done) return null; // a finished stroke does not grow
+
+  const room = Math.max(0, MAX_POINTS_PER_STROKE - stroke.points.length);
+  const points = [];
+  for (const p of msg.points.slice(0, Math.min(room, MAX_POINTS_PER_MESSAGE))) {
+    if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) {
+      points.push({ x: clamp01(p.x), y: clamp01(p.y) });
+    }
+  }
+  return { stroke, points, done: msg.done === true };
+}

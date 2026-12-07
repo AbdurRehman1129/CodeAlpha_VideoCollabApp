@@ -1065,24 +1065,55 @@ button.danger:hover:not(:disabled) {
   flex-shrink: 0;
 }
 
+.board-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.board-hint {
+  line-height: 1.2;
+}
+
 .board-tools {
   display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.board-toolbar {
+  padding-bottom: 8px;
   gap: 8px;
+}
+
+.ctrl-btn {
+  position: relative;
+}
+
+.ctrl-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--danger);
+  border: 2px solid var(--bg);
 }
 
 .board-stage {
   flex: 1;
   min-height: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 8px;
+  position: relative;
+  background: #0b0e13;
 }
 
 .board-canvas {
-  background: #fff;
-  border-radius: 6px;
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.4);
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   cursor: crosshair;
   touch-action: none; /* the finger draws instead of scrolling or zooming the page */
   user-select: none;

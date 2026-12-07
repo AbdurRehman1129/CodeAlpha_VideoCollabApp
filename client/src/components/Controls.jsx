@@ -21,6 +21,7 @@ export default function Controls({
   sharing = false,
   shareBlockedBy = null,
   boardOpen = false,
+  boardActivity = false,
   onToggleBoard,
   onToggleMic,
   onToggleCamera,
@@ -86,6 +87,7 @@ export default function Controls({
         aria-label={boardOpen ? 'Close the whiteboard' : 'Open the whiteboard'}
       >
         <BoardIcon />
+        {boardActivity && !boardOpen && <span className="ctrl-dot" aria-label="Someone is drawing" />}
       </button>
 
       <button
