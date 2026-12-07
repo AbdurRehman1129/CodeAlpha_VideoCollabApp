@@ -4,7 +4,7 @@ import FileTransfer from '../lib/fileTransfer.js';
 const EMPTY = { outgoing: [], incoming: [] };
 
 // React wrapper around FileTransfer (see lib/fileTransfer.js).
-// Returns { outgoing, incoming, sendFiles(files), cancel(id), clearFinished() }
+// Returns { outgoing, incoming, sendFiles(files, targetId), cancel(id), clearFinished(), markSeen() }
 // Call it after usePeers: it needs getOpenChannels, onData and the peers list from there.
 export default function useFileTransfer({ enabled, getOpenChannels, onData, peers }) {
   const [state, setState] = useState(EMPTY);
@@ -30,11 +30,14 @@ export default function useFileTransfer({ enabled, getOpenChannels, onData, peer
   }, [peers]);
 
   const sendFiles = useCallback(
-    (files) => (transferRef.current ? transferRef.current.sendFiles(files) : { errors: ['Not connected yet'] }),
+    (files, targetId) =>
+      transferRef.current ? transferRef.current.sendFiles(files, targetId) : { errors: ['Not connected yet'] },
     []
   );
   const cancel = useCallback((id) => transferRef.current && transferRef.current.cancel(id), []);
   const clearFinished = useCallback(() => transferRef.current && transferRef.current.clearFinished(), []);
 
-  return { outgoing: state.outgoing, incoming: state.incoming, sendFiles, cancel, clearFinished };
+  const markSeen = useCallback(() => transferRef.current && transferRef.current.markSeen(), []);
+
+  return { outgoing: state.outgoing, incoming: state.incoming, sendFiles, cancel, clearFinished, markSeen };
 }

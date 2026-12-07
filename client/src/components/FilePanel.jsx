@@ -48,19 +48,23 @@ export default function FilePanel({
   onClose,
   outgoing,
   incoming,
-  openChannelCount,
+  recipients,
   onSend,
   onCancel,
   onClear,
 }) {
   const [errors, setErrors] = useState([]);
+  const [target, setTarget] = useState('all'); // 'all' or a socket id
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef(null);
+
+  // If the chosen person left, go back to "Everyone"
+  const effectiveTarget = recipients.some((r) => r.id === target) ? target : 'all';
 
   const send = (fileList) => {
     const files = Array.from(fileList || []);
     if (files.length === 0) return;
-    setErrors(onSend(files).errors || []);
+    setErrors(onSend(files, effectiveTarget === 'all' ? null : effectiveTarget).errors || []);
   };
 
   const onPick = (e) => {
@@ -98,9 +102,20 @@ export default function FilePanel({
       <div className="file-body">
         <input ref={inputRef} type="file" multiple hidden onChange={onPick} />
         <button onClick={() => inputRef.current && inputRef.current.click()}>Choose files to send</button>
+        <label className="file-target">
+          <span className="muted small-text">Send to</span>
+          <select value={effectiveTarget} onChange={(e) => setTarget(e.target.value)}>
+            <option value="all">Everyone ({recipients.length} connected)</option>
+            {recipients.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.label}
+              </option>
+            ))}
+          </select>
+        </label>
         <p className="muted small-text">
-          Sent directly to everyone in the room ({openChannelCount} connected), never through the
-          server. Max {formatBytes(MAX_FILE_SIZE)} per file. You can also drop files here.
+          Files go directly to the other person's device, never through the server. Max{' '}
+          {formatBytes(MAX_FILE_SIZE)} per file. You can also drop files here.
         </p>
 
         {errors.map((text) => (
@@ -140,9 +155,24 @@ export default function FilePanel({
               <span className="muted small-text">{formatBytes(f.size)}</span>
             </div>
             {f.status === 'receiving' && <Bar value={percent(f.received, f.size)} />}
+            {f.status === 'done' && f.isImage && (
+              <img className="file-thumb" src={f.url} alt={f.name} />
+            )}
             <div className={`small-text ${f.status === 'error' ? 'file-fail' : 'muted'}`}>
               {incomingText(f)}
             </div>
+            {f.status === 'done' && f.url && (
+              <div className="file-actions">
+                <a className="file-link" href={f.url} download={f.name}>
+                  Download
+                </a>
+                {f.canOpen && (
+                  <a className="file-link secondary" href={f.url} target="_blank" rel="noopener noreferrer">
+                    Open
+                  </a>
+                )}
+              </div>
+            )}
           </div>
         ))}
 

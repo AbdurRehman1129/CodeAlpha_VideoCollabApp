@@ -106,7 +106,15 @@ export default function Room() {
 
   // File sharing over the data channels
   const files = useFileTransfer({ enabled: socketEnabled, getOpenChannels, onData, peers });
-  const receivingCount = files.incoming.filter((f) => f.status === 'receiving').length;
+  // Badge on the Files button: files arriving now + finished files not looked at yet
+  const newFileCount = files.incoming.filter(
+    (f) => f.status === 'receiving' || (f.status === 'done' && !f.seen)
+  ).length;
+  const hasUnseenFiles = files.incoming.some((f) => f.status === 'done' && !f.seen);
+  const { markSeen } = files;
+  useEffect(() => {
+    if (sidePanel === 'files' && hasUnseenFiles) markSeen();
+  }, [sidePanel, hasUnseenFiles, markSeen]);
 
   // Leave at once when the tab is closed (phones included)
   useLeaveOnUnload(socketEnabled);
@@ -214,9 +222,9 @@ export default function Room() {
           </button>
           <button className="secondary small-btn chat-toggle" onClick={() => togglePanel('files')}>
             Files
-            {receivingCount > 0 && sidePanel !== 'files' && (
-              <span className="unread-badge" aria-label={`${receivingCount} files arriving`}>
-                {receivingCount}
+            {newFileCount > 0 && sidePanel !== 'files' && (
+              <span className="unread-badge" aria-label={`${newFileCount} new files`}>
+                {newFileCount}
               </span>
             )}
           </button>
@@ -322,7 +330,12 @@ export default function Room() {
           onClose={() => setSidePanel(null)}
           outgoing={files.outgoing}
           incoming={files.incoming}
-          openChannelCount={peers.filter((p) => p.channelState === 'open').length}
+          recipients={peers
+            .filter((p) => p.channelState === 'open')
+            .map((p) => ({
+              id: p.socketId,
+              label: nameCounts[p.name] > 1 ? `${p.name} ${shortId(p.socketId)}` : p.name,
+            }))}
           onSend={files.sendFiles}
           onCancel={files.cancel}
           onClear={files.clearFinished}

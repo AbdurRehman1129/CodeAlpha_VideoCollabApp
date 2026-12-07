@@ -1,4 +1,4 @@
-// File transfer over the WebRTC data channels (Phase 22: sending side).
+// File transfer over the WebRTC data channels (Phase 22: sending, Phase 23: receiving).
 //
 // Wire protocol on one data channel (sender -> receiver):
 //   1. text  { type: 'file-start', id, name, size, mime, chunkSize, totalChunks }
@@ -23,11 +23,24 @@ const LOW_WATER_MARK = 256 * 1024; // resume when the queue is below 256 KB
 // have little memory, so there is a limit.
 export const MAX_FILE_SIZE = 50 * 1024 * 1024;
 
+// Chunks of files that are still arriving are kept in memory: limit how much at once
+const MAX_INCOMING_TOTAL = 150 * 1024 * 1024;
+
 const MAX_NAME_LENGTH = 120;
 const MAX_INCOMING_PER_SENDER = 20;
 const MAX_ENTRIES = 60; // finished transfers kept in the list
 
 // ---------- small helpers ----------
+
+// File types we show a preview / "Open" link for. The type is announced by the sender, so we
+// only trust a short list; everything else is download-only (never opened inside our page).
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+const OPEN_TYPES = new Set([...IMAGE_TYPES, 'application/pdf']);
+
+const cleanMime = (mime) =>
+  typeof mime === 'string' && mime.length <= 100 && /^[\w.+-]+\/[\w.+-]+$/.test(mime)
+    ? mime.toLowerCase()
+    : 'application/octet-stream';
 
 export const formatBytes = (bytes) => {
   if (bytes < 1024) return `${bytes} B`;
@@ -154,13 +167,13 @@ export async function sendFile(channel, file, { id, onProgress, signal } = {}) {
 //   new FileTransfer({ getChannels, onChange })
 //     getChannels() -> [{ socketId, name, channel }]   data channels that are open right now
 //     onChange({ outgoing, incoming })                 called when the lists change
-//   sendFiles(files)            queue files; they are sent one after the other, each to every
-//                               person with an open channel. Returns { errors: [text] }
-//   cancel(id), clearFinished(), syncPeers(openSocketIds), handleData(msg), destroy()
+//   sendFiles(files, targetId)  queue files; they are sent one after the other, to everyone
+//                               with an open channel, or only to targetId. Returns { errors }
+//   cancel(id), clearFinished(), markSeen(), syncPeers(openSocketIds), handleData(msg), destroy()
 //   handleData({ from, name, data }) must be fed with every data-channel message.
 //
-// Phase 22 only COUNTS the bytes of incoming files, to prove they arrive intact.
-// Phase 23 will keep the chunks and build the download.
+// Incoming files: the chunks are collected in memory; when the last one has arrived they are
+// joined into a Blob and the item gets a `url` the user can download.
 export default class FileTransfer {
   constructor({ getChannels, onChange }) {
     this.getChannels = getChannels;
@@ -195,6 +208,11 @@ export default class FileTransfer {
         received: i.received,
         status: i.status,
         error: i.error,
+        mime: i.mime,
+        url: i.url,
+        isImage: IMAGE_TYPES.has(i.mime),
+        canOpen: OPEN_TYPES.has(i.mime),
+        seen: i.seen,
       })),
     };
   }
@@ -218,10 +236,14 @@ export default class FileTransfer {
 
   // ----- sending -----
 
-  sendFiles(files) {
+  sendFiles(files, targetId = null) {
     const errors = [];
     const list = Array.from(files || []);
     let queued = 0;
+
+    if (targetId && !this.getChannels().some((t) => t.socketId === targetId)) {
+      return { errors: ['That person is not connected any more'] };
+    }
 
     for (const file of list) {
       if (file.size === 0) {
@@ -242,6 +264,7 @@ export default class FileTransfer {
           recipients: [],
           failed: [],
           error: '',
+          targetId, // null = everyone
           controller: new AbortController(),
         };
         this.outgoing.set(item.id, item);
@@ -260,10 +283,10 @@ export default class FileTransfer {
   async run(item) {
     if (!this.active || item.status === 'cancelled') return;
 
-    const targets = this.getChannels();
+    const targets = this.getChannels().filter((t) => !item.targetId || t.socketId === item.targetId);
     if (targets.length === 0) {
       item.status = 'error';
-      item.error = 'Nobody to send to';
+      item.error = item.targetId ? 'The recipient left' : 'Nobody to send to';
       return this.flush();
     }
 
@@ -313,12 +336,19 @@ export default class FileTransfer {
     }
   }
 
-  // ----- receiving (Phase 22: count only) -----
+  // ----- receiving -----
 
   handleData({ from, name, data }) {
     if (typeof data === 'string') return this.handleControl(from, name, data);
     if (data && typeof data.byteLength === 'number') return this.handleChunk(from, data);
     return undefined;
+  }
+
+  // Stop receiving a file and free what was collected so far
+  failIncoming(item, status, text) {
+    item.status = status;
+    item.error = text;
+    item.chunks = null;
   }
 
   handleControl(from, senderName, text) {
@@ -337,10 +367,11 @@ export default class FileTransfer {
 
       const key = `${from}:${msg.id}`;
       if (this.incoming.has(key)) return;
-      const fromSameSender = Array.from(this.incoming.values()).filter(
-        (i) => i.from === from && i.status === 'receiving'
-      ).length;
-      const tooBig = msg.size > MAX_FILE_SIZE;
+
+      const receiving = Array.from(this.incoming.values()).filter((i) => i.status === 'receiving');
+      if (receiving.filter((i) => i.from === from).length >= MAX_INCOMING_PER_SENDER) {
+        return; // someone is flooding us
+      }
       const item = {
         key,
         from,
@@ -348,16 +379,20 @@ export default class FileTransfer {
         id: msg.id,
         name: safeFileName(msg.name),
         size: msg.size,
+        mime: cleanMime(msg.mime),
         received: 0,
         nextIndex: 0,
+        chunks: [],
+        url: null,
+        seen: false,
         status: 'receiving', // receiving | done | cancelled | error
         error: '',
       };
-      if (tooBig) {
-        item.status = 'error';
-        item.error = 'File is too big';
-      } else if (fromSameSender >= MAX_INCOMING_PER_SENDER) {
-        return; // someone is flooding us
+      const receivingBytes = receiving.reduce((sum, i) => sum + i.size, 0);
+      if (msg.size > MAX_FILE_SIZE) {
+        this.failIncoming(item, 'error', 'File is too big');
+      } else if (receivingBytes + msg.size > MAX_INCOMING_TOTAL) {
+        this.failIncoming(item, 'error', 'Too many files arriving at once');
       }
       this.incoming.set(key, item);
       this.trim(this.incoming);
@@ -370,14 +405,16 @@ export default class FileTransfer {
 
     if (msg.type === 'file-end') {
       if (item.received === item.size) {
+        // All chunks are here: join them into one file
+        item.url = URL.createObjectURL(new Blob(item.chunks, { type: item.mime }));
+        item.chunks = null;
         item.status = 'done';
       } else {
-        item.status = 'error';
-        item.error = `Incomplete file (${item.received} of ${item.size} bytes)`;
+        this.failIncoming(item, 'error', `Incomplete file (${item.received} of ${item.size} bytes)`);
       }
       this.flush();
     } else if (msg.type === 'file-cancel') {
-      item.status = 'cancelled';
+      this.failIncoming(item, 'cancelled', '');
       this.flush();
     }
   }
@@ -389,17 +426,16 @@ export default class FileTransfer {
     if (!item || item.status !== 'receiving') return;
 
     if (chunk.index !== item.nextIndex) {
-      item.status = 'error';
-      item.error = 'Chunks arrived out of order';
+      this.failIncoming(item, 'error', 'Chunks arrived out of order');
       return this.flush();
     }
     item.nextIndex += 1;
     item.received += chunk.payload.byteLength;
     if (item.received > item.size) {
-      item.status = 'error';
-      item.error = 'More data than announced';
+      this.failIncoming(item, 'error', 'More data than announced');
       return this.flush();
     }
+    item.chunks.push(chunk.payload);
     this.scheduleFlush();
     return undefined;
   }
@@ -410,8 +446,19 @@ export default class FileTransfer {
     let changed = false;
     this.incoming.forEach((item) => {
       if (item.status === 'receiving' && !open.has(item.from)) {
-        item.status = 'error';
-        item.error = 'The sender disconnected';
+        this.failIncoming(item, 'error', 'The sender disconnected');
+        changed = true;
+      }
+    });
+    if (changed) this.flush();
+  }
+
+  // The panel was opened: finished files are no longer "new"
+  markSeen() {
+    let changed = false;
+    this.incoming.forEach((item) => {
+      if (item.status === 'done' && !item.seen) {
+        item.seen = true;
         changed = true;
       }
     });
@@ -420,10 +467,19 @@ export default class FileTransfer {
 
   // ----- housekeeping -----
 
+  // Give the memory of a downloadable file back to the browser
+  release(item) {
+    if (item.url) {
+      URL.revokeObjectURL(item.url);
+      item.url = null;
+    }
+  }
+
   clearFinished() {
     [this.outgoing, this.incoming].forEach((map) => {
       map.forEach((item, key) => {
         if (item.status !== 'queued' && item.status !== 'sending' && item.status !== 'receiving') {
+          this.release(item);
           map.delete(key);
         }
       });
@@ -437,6 +493,7 @@ export default class FileTransfer {
     for (const [key, item] of map) {
       if (map.size <= MAX_ENTRIES) break;
       if (item.status === 'done' || item.status === 'cancelled' || item.status === 'error') {
+        this.release(item);
         map.delete(key);
       }
     }
@@ -447,5 +504,6 @@ export default class FileTransfer {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.outgoing.forEach((item) => item.controller.abort());
+    this.incoming.forEach((item) => this.release(item));
   }
 }
