@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 
 export default function Register() {
   const { register } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -22,7 +23,9 @@ export default function Register() {
     setSubmitting(true);
     try {
       await register(name, email, password);
-      navigate('/', { replace: true });
+      // An invite link that sent a new user here must survive the sign-up (it holds #key=...)
+      const from = location.state?.from;
+      navigate(from ? `${from.pathname}${from.search || ''}${from.hash || ''}` : '/', { replace: true });
     } catch (err) {
       setError(err.response?.data?.message || 'Could not reach the server');
     } finally {
@@ -70,7 +73,7 @@ export default function Register() {
         </button>
 
         <p className="muted small">
-          Already have an account? <Link to="/login">Log in</Link>
+          Already have an account? <Link to="/login" state={location.state}>Log in</Link>
         </p>
       </form>
     </div>

@@ -9,6 +9,7 @@ import useScreenShare from '../hooks/useScreenShare.js';
 import useChat from '../hooks/useChat.js';
 import useFileTransfer from '../hooks/useFileTransfer.js';
 import useWhiteboardSocket from '../hooks/useWhiteboardSocket.js';
+import useRoomKey from '../hooks/useRoomKey.js';
 import useLeaveOnUnload from '../hooks/useLeaveOnUnload.js';
 import usePersistentState from '../hooks/usePersistentState.js';
 import { getSocket } from '../socket/socket.js';
@@ -104,7 +105,9 @@ export default function Room() {
   } = useRoomSocket(roomId, socketEnabled);
 
   // Text chat (listens even while the panel is closed, for the unread badge)
-  const { messages, unread, send: sendChat } = useChat(socketEnabled, sidePanel === 'chat');
+  // The room's encryption key comes from the invite link (#key=...), never from the server
+  const { key: roomKey, status: keyStatus, setKeyFromInput } = useRoomKey(roomId);
+  const { messages, unread, send: sendChat } = useChat(socketEnabled, sidePanel === 'chat', roomKey);
 
   // Whiteboard strokes from the others (listens even while the board is closed)
   const { sendDraw, subscribeDraw, sendClear, subscribeClear, subscribeHistory } =
@@ -366,6 +369,8 @@ export default function Room() {
           messages={messages}
           onSend={sendChat}
           onClose={() => setSidePanel(null)}
+          keyStatus={keyStatus}
+          onSetKey={setKeyFromInput}
           labelFor={(m) => (nameCounts[m.name] > 1 ? `${m.name} ${shortId(m.socketId)}` : m.name)}
         />
 

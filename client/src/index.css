@@ -1185,3 +1185,35 @@ button.danger:hover:not(:disabled) {
 .board-canvas.eraser {
   cursor: cell;
 }
+
+/* ---------- Phase 29: end-to-end encrypted chat ---------- */
+.e2e-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  font-size: 0.72rem;
+  color: #6ee7a0;
+  white-space: nowrap;
+}
+
+.chat-locked {
+  font-style: italic;
+  color: var(--muted);
+}
+
+.key-missing {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.key-missing p {
+  margin: 0;
+}
+
+.key-missing button {
+  margin-top: 0;
+}

@@ -6,7 +6,9 @@ export default function Login() {
   const { login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const redirectTo = location.state?.from?.pathname || '/';
+  // Keep the whole address: an invite link's #key=... must survive the login
+  const from = location.state?.from;
+  const redirectTo = from ? `${from.pathname}${from.search || ''}${from.hash || ''}` : '/';
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -58,7 +60,7 @@ export default function Login() {
         </button>
 
         <p className="muted small">
-          No account? <Link to="/register">Register</Link>
+          No account? <Link to="/register" state={location.state}>Register</Link>
         </p>
       </form>
     </div>

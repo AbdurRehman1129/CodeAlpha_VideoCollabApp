@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { LockIcon } from './icons.jsx';
 
 const MAX_LENGTH = 1000;
 const DRAWER_QUERY = '(max-width: 900px), (orientation: portrait)';
@@ -42,7 +43,12 @@ function useDrawerStyle(open) {
 
 // Text chat of the room. Stays mounted while closed so the scroll position survives.
 // labelFor(msg) returns the sender name to show (adds a short id when two people share a name).
-export default function ChatPanel({ open, messages, onSend, onClose, labelFor }) {
+// Phase 29: messages are end-to-end encrypted. keyStatus is 'loading' | 'ready' | 'missing' |
+// 'invalid'; without a key the user can paste the invite link (onSetKey) but not send.
+export default function ChatPanel({ open, messages, onSend, onClose, labelFor, keyStatus, onSetKey }) {
+  const [keyInput, setKeyInput] = useState('');
+  const [keyError, setKeyError] = useState('');
+  const hasKey = keyStatus === 'ready';
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
@@ -74,6 +80,17 @@ export default function ChatPanel({ open, messages, onSend, onClose, labelFor })
   const onScroll = () => {
     const el = listRef.current;
     if (el) nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  };
+
+  const submitKey = async (e) => {
+    e.preventDefault();
+    const res = await onSetKey(keyInput);
+    if (res.ok) {
+      setKeyInput('');
+      setKeyError('');
+    } else {
+      setKeyError(res.message);
+    }
   };
 
   const submit = async (e) => {
@@ -109,16 +126,46 @@ export default function ChatPanel({ open, messages, onSend, onClose, labelFor })
     <aside className={`chat-panel ${open ? 'open' : ''}`} style={open ? drawerStyle : undefined}>
       <div className="chat-header">
         <h3>Chat</h3>
+        {hasKey && (
+          <span className="e2e-label" title="Only the people in this room can read these messages">
+            <LockIcon size={14} /> End-to-end encrypted
+          </span>
+        )}
         <button className="secondary small-btn" onClick={onClose} aria-label="Close chat">
           Close
         </button>
       </div>
 
+      {!hasKey && keyStatus !== 'loading' && (
+        <form className="key-missing" onSubmit={submitKey}>
+          <p className="small-text">
+            <LockIcon size={14} />{' '}
+            {keyStatus === 'invalid'
+              ? 'The key in this link is damaged.'
+              : 'This link has no encryption key.'}{' '}
+            Chat is end-to-end encrypted, so ask the room creator for the full invite link (it ends
+            with <code>#key=...</code>) and paste it here.
+          </p>
+          <input
+            type="text"
+            value={keyInput}
+            onChange={(e) => setKeyInput(e.target.value)}
+            placeholder="Paste the invite link"
+            aria-label="Invite link with key"
+          />
+          {keyError && <div className="error">{keyError}</div>}
+          <button type="submit" disabled={!keyInput.trim()}>
+            Use this key
+          </button>
+        </form>
+      )}
+
       <div className="chat-list" ref={listRef} onScroll={onScroll}>
         {messages.length === 0 && (
           <p className="muted small-text chat-empty">
-            No messages yet. Messages are only visible to people in this room while they are here;
-            people who join later will not see earlier messages.
+            No messages yet. Messages are encrypted in your browser, so even the server cannot read
+            them. They are only visible while you are in the room; people who join later will not
+            see earlier messages.
           </p>
         )}
         {messages.map((m) => (
@@ -127,7 +174,15 @@ export default function ChatPanel({ open, messages, onSend, onClose, labelFor })
               <strong>{m.mine ? 'You' : labelFor(m)}</strong>
               <span>{formatTime(m.ts)}</span>
             </div>
-            <div className="chat-text">{m.text}</div>
+            {m.state === 'ok' ? (
+              <div className="chat-text">{m.text}</div>
+            ) : (
+              <div className="chat-text chat-locked">
+                {m.state === 'pending' && hasKey
+                  ? 'Decrypting...'
+                  : 'Encrypted message: cannot be read with this key'}
+              </div>
+            )}
           </div>
         ))}
       </div>
@@ -141,12 +196,15 @@ export default function ChatPanel({ open, messages, onSend, onClose, labelFor })
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKeyDown}
           maxLength={MAX_LENGTH}
+          disabled={!hasKey}
           rows={1}
           enterKeyHint={touch ? 'enter' : 'send'}
-          placeholder={touch ? 'Type a message' : 'Type a message (Enter to send)'}
+          placeholder={
+            !hasKey ? 'Add the key to chat' : touch ? 'Type a message' : 'Type a message (Enter to send)'
+          }
           aria-label="Message"
         />
-        <button type="submit" disabled={sending || !text.trim()}>
+        <button type="submit" disabled={!hasKey || sending || !text.trim()}>
           Send
         </button>
       </form>

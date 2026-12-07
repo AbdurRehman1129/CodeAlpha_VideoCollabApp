@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import api from '../api/axios.js';
+import { exportKey, generateRoomKey } from '../lib/crypto.js';
+import { extractKeyText } from '../lib/roomKey.js';
 
 // Accepts a plain room ID or a full invite link and returns just the room ID
 const extractRoomId = (input) => {
@@ -24,10 +26,13 @@ export default function Lobby() {
     setError('');
     setCreating(true);
     try {
+      // The room key is made here, in the browser, and only ever travels inside the link's
+      // #fragment. The server never sees it.
+      const keyText = await exportKey(await generateRoomKey());
       const res = await api.post('/rooms');
-      navigate(`/room/${res.data.room.roomId}`);
+      navigate(`/room/${res.data.room.roomId}#key=${keyText}`);
     } catch (err) {
-      setError(err.response?.data?.message || 'Could not create a room');
+      setError(err.response?.data?.message || err.message || 'Could not create a room');
       setCreating(false);
     }
   };
@@ -43,7 +48,9 @@ export default function Lobby() {
     setJoining(true);
     try {
       await api.get(`/rooms/${roomId}`); // make sure it exists
-      navigate(`/room/${roomId}`);
+      // An invite link carries the key; a plain room ID does not (the room asks for it)
+      const keyText = /\/room\//i.test(joinInput) ? extractKeyText(joinInput) : '';
+      navigate(`/room/${roomId}${keyText ? `#key=${keyText}` : ''}`);
     } catch (err) {
       setError(err.response?.data?.message || 'Could not join the room');
       setJoining(false);
