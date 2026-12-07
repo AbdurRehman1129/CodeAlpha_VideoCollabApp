@@ -141,3 +141,40 @@ export function applyDraw(store, msg) {
   }
   return { stroke, points, done: msg.done === true };
 }
+
+// Phase 27: the server sent the drawing that existed before I joined (or re-joined).
+//   msg = { reset: boolean, strokes: [{ socketId, strokeId, color, size, points, done }] }
+// reset: true replaces everything on my board (the first message of every history; it also
+// repairs a board that went out of date while my connection was down). The strokes are
+// stored exactly like live 'draw' messages, so pieces that arrive afterwards continue them.
+// The caller repaints the board afterwards. Returns the number of strokes applied.
+export function applyHistory(store, msg) {
+  if (!msg || !Array.isArray(msg.strokes)) return 0;
+  if (msg.reset === true) {
+    store.strokes.length = 0;
+    store.remote.clear();
+    store.ignored.clear();
+  }
+
+  let applied = 0;
+  for (const s of msg.strokes.slice(0, MAX_STROKES)) {
+    if (!s || !Array.isArray(s.points) || s.points.length === 0) continue;
+    // applyDraw accepts at most 100 points per call, so replay the stroke in pieces
+    for (let from = 0; from < s.points.length; from += MAX_POINTS_PER_MESSAGE) {
+      const to = Math.min(s.points.length, from + MAX_POINTS_PER_MESSAGE);
+      const result = applyDraw(store, {
+        socketId: s.socketId,
+        strokeId: s.strokeId,
+        color: s.color,
+        size: s.size,
+        points: s.points.slice(from, to),
+        done: s.done === true && to >= s.points.length,
+      });
+      if (!result) break;
+      result.points.forEach((point) => result.stroke.points.push(point));
+      if (result.done) result.stroke.done = true;
+    }
+    applied += 1;
+  }
+  return applied;
+}

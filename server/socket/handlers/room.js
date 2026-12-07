@@ -1,5 +1,6 @@
 const Room = require('../../models/Room');
 const state = require('../roomState');
+const whiteboard = require('../whiteboardState');
 
 // false (default): one session per account per room. Joining again (second tab, refresh,
 // another device) ends the older session. Set ALLOW_DUPLICATE_SESSIONS=true in server/.env
@@ -10,6 +11,8 @@ const ALLOW_DUPLICATE_SESSIONS = process.env.ALLOW_DUPLICATE_SESSIONS === 'true'
 // Server -> client:  existing-users [..]  (to the joiner)
 //                    user-joined {..}     (to everyone already in the room)
 //                    user-left {..}       (to everyone still in the room)
+//                    whiteboard-history { reset, strokes }  (to the joiner, one or more messages:
+//                                         what was drawn before they came, Phase 27)
 module.exports = (io, socket) => {
   const leaveCurrentRoom = () => {
     const roomId = socket.data.roomId;
@@ -90,6 +93,9 @@ module.exports = (io, socket) => {
 
       socket.to(roomId).emit('user-joined', me);
       socket.emit('existing-users', existing);
+      // Phase 27: send the drawing so far. Taken in the same synchronous block as the join,
+      // so every later 'draw' message arrives AFTER it and nothing is missed or doubled.
+      whiteboard.getHistoryBatches(roomId).forEach((batch) => socket.emit('whiteboard-history', batch));
       reply({ ok: true, roomId });
 
       console.log(`${me.name} joined room ${roomId} (${state.getUserCount(roomId)} in room)`);

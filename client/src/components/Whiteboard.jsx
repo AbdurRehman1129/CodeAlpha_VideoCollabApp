@@ -25,13 +25,20 @@ import {
   screenToBoardClamped,
   zoomAt,
 } from '../lib/whiteboardView.js';
-import { applyDraw, clearStore, createStore, StrokeSender, trimStore } from '../lib/whiteboardSync.js';
+import {
+  applyDraw,
+  applyHistory,
+  clearStore,
+  createStore,
+  StrokeSender,
+  trimStore,
+} from '../lib/whiteboardSync.js';
 import { StrokeGate } from '../lib/strokeGate.js';
 
 const newStrokeId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 const ZOOM_STEP = 1.4;
 
-// Whiteboard (Phase 26: shared live, zoom and move, pen colours and sizes, eraser, clear).
+// Whiteboard (Phase 27: late joiners get the existing drawing. Phase 26: shared live, zoom and move, pen colours and sizes, eraser, clear).
 //
 //  - Drawing: one finger, the mouse (left button) or a pen.
 //  - Phones: two fingers zoom and move the board, so even an upright phone gets a big drawing
@@ -40,7 +47,15 @@ const ZOOM_STEP = 1.4;
 //  - Strokes are stored and sent in normalised 0..1 coordinates, so zooming and screen size
 //    only change how the same drawing is looked at.
 // The component stays mounted while hidden: strokes from other people keep arriving.
-export default function Whiteboard({ open, onClose, sendDraw, subscribeDraw, sendClear, subscribeClear }) {
+export default function Whiteboard({
+  open,
+  onClose,
+  sendDraw,
+  subscribeDraw,
+  sendClear,
+  subscribeClear,
+  subscribeHistory,
+}) {
   const stageRef = useRef(null);
   const canvasRef = useRef(null);
   const storeRef = useRef(createStore()); // every stroke on the board, mine and remote
@@ -202,6 +217,20 @@ export default function Whiteboard({ open, onClose, sendDraw, subscribeDraw, sen
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [subscribeDraw]
   );
+
+  // Phase 27: the drawing that existed before I joined (or the up-to-date board after my
+  // connection came back). A message with reset: true replaces my whole board.
+  useEffect(() => {
+    if (!subscribeHistory) return undefined;
+    return subscribeHistory((message) => {
+      const store = storeRef.current;
+      applyHistory(store, message);
+      // I am drawing right now: that stroke is not on the server yet, so keep it
+      const mine = strokeRef.current;
+      if (message.reset === true && mine && !store.strokes.includes(mine)) store.strokes.push(mine);
+      paintAll();
+    });
+  }, [subscribeHistory, paintAll]);
 
   // Somebody else cleared the board
   useEffect(

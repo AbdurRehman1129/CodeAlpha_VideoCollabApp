@@ -1,4 +1,5 @@
 const state = require('../roomState');
+const whiteboard = require('../whiteboardState');
 
 // Whiteboard drawing (Phase 25).
 //   client -> server: draw { strokeId, color, size, points: [{x, y}, ...], done }
@@ -7,6 +8,9 @@ const state = require('../roomState');
 // A stroke is sent in pieces while it is being drawn: every message carries the NEW points
 // since the previous one, and the last message has done = true. Points are normalised
 // (0..1 across the board), so every screen size draws the same picture.
+//
+// Phase 27: the server also keeps the strokes of each room (whiteboardState.js) and sends
+// them to people who join later (see handlers/room.js), so nobody sees an empty board.
 //
 // The server checks and cleans everything before passing it on: other clients draw whatever
 // arrives, so a bad client must not be able to send nonsense.
@@ -45,6 +49,7 @@ module.exports = (io, socket) => {
     clearCount += 1;
     if (clearCount > CLEAR_LIMIT_COUNT) return;
 
+    whiteboard.clear(roomId);
     socket.to(roomId).emit('draw-clear', { socketId: socket.id, name: socket.user.name });
   });
 
@@ -75,13 +80,14 @@ module.exports = (io, socket) => {
     count += 1;
     if (count > RATE_LIMIT_COUNT) return; // too fast: drop
 
-    socket.to(roomId).emit('draw', {
-      socketId: socket.id,
+    const piece = {
       strokeId,
       color,
       size: Math.min(MAX_SIZE, Math.max(MIN_SIZE, size)),
       points: clean,
       done: done === true,
-    });
+    };
+    whiteboard.addPiece(roomId, socket.id, piece); // keep it for people who join later
+    socket.to(roomId).emit('draw', { socketId: socket.id, ...piece });
   });
 };
