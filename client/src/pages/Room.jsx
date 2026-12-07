@@ -108,7 +108,7 @@ export default function Room() {
   const { messages, unread, send: sendChat } = useChat(socketEnabled, sidePanel === 'chat');
 
   // Whiteboard strokes from the others (listens even while the board is closed)
-  const { sendDraw, subscribeDraw } = useWhiteboardSocket(socketEnabled);
+  const { sendDraw, subscribeDraw, sendClear, subscribeClear } = useWhiteboardSocket(socketEnabled);
   // A dot on the pencil button when somebody draws while my board is closed
   const [boardActivity, setBoardActivity] = useState(false);
   const boardOpenRef = useRef(false);
@@ -325,6 +325,8 @@ export default function Room() {
                 onClose={() => setBoardOpen(false)}
                 sendDraw={sendDraw}
                 subscribeDraw={subscribeDraw}
+                sendClear={sendClear}
+                subscribeClear={subscribeClear}
               />
               </div>
 

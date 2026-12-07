@@ -8,7 +8,33 @@
 
 export const BOARD_ASPECT = 16 / 9; // every board has this shape on every device
 export const DEFAULT_COLOR = '#111111';
-export const DEFAULT_SIZE = 4;
+export const DEFAULT_SIZE = 6;
+
+// ----- pen and eraser (Phase 26) -----
+export const ERASER_COLOR = '#ffffff'; // the board is white, so white ink erases
+export const PEN_COLORS = [
+  { value: '#111111', name: 'Black' },
+  { value: '#e53935', name: 'Red' },
+  { value: '#fb8c00', name: 'Orange' },
+  { value: '#fdd835', name: 'Yellow' },
+  { value: '#43a047', name: 'Green' },
+  { value: '#1e88e5', name: 'Blue' },
+  { value: '#8e24aa', name: 'Purple' },
+  { value: '#6d4c41', name: 'Brown' },
+];
+export const PEN_SIZES = [3, 6, 12, 24]; // thin ... heavy (1/1000 of the board width)
+const MIN_PEN_SIZE = 1;
+const MAX_PEN_SIZE = 40;
+
+// Values come from localStorage / the colour input: never trust them blindly
+export const safeColor = (c) =>
+  typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c) ? c.toLowerCase() : DEFAULT_COLOR;
+export const safeSize = (n) =>
+  typeof n === 'number' && Number.isFinite(n)
+    ? Math.min(MAX_PEN_SIZE, Math.max(MIN_PEN_SIZE, n))
+    : DEFAULT_SIZE;
+// The eraser is wider than the pen of the same setting (the server accepts up to 100)
+export const eraserSize = (penSize) => Math.min(100, Math.max(20, Math.round(safeSize(penSize) * 4)));
 const MIN_MOVE_PX = 0.8; // ignore points closer than this to the previous one
 
 export const clamp01 = (n) => Math.min(1, Math.max(0, n));

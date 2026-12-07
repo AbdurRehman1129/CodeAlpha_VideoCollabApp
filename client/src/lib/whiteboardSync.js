@@ -80,7 +80,18 @@ export class StrokeSender {
 }
 
 // The list of strokes on the board, local and remote
-export const createStore = () => ({ strokes: [], remote: new Map() });
+// ignored: keys of other people's strokes that were still being drawn when the board was
+// cleared. Their remaining pieces keep arriving for a moment and must not bring them back.
+export const createStore = () => ({ strokes: [], remote: new Map(), ignored: new Set() });
+
+// Wipe the board (I cleared it, or somebody else did)
+export function clearStore(store) {
+  store.remote.forEach((stroke, key) => {
+    if (!stroke.done) store.ignored.add(key);
+  });
+  store.strokes.length = 0;
+  store.remote.clear();
+}
 
 // Keep memory bounded: drop the oldest strokes
 export function trimStore(store) {
@@ -100,6 +111,11 @@ export function applyDraw(store, msg) {
   if (!Array.isArray(msg.points)) return null;
 
   const key = `${msg.socketId}:${msg.strokeId}`;
+  if (store.ignored.has(key)) {
+    // a stroke that was cut off by "clear": drop its remaining pieces
+    if (msg.done === true) store.ignored.delete(key);
+    return null;
+  }
   let stroke = store.remote.get(key);
   if (!stroke) {
     stroke = {

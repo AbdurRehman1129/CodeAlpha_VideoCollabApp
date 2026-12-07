@@ -21,9 +21,32 @@ const RATE_LIMIT_WINDOW_MS = 1000; // ... per second per connection (clients sen
 const COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
 const clamp01 = (n) => Math.min(1, Math.max(0, n));
 
+// Phase 26: the "Clear" button wipes the board for everybody.
+//   client -> server: draw-clear
+//   server -> everybody ELSE in the room: draw-clear { socketId, name }
+const CLEAR_LIMIT_COUNT = 5; // at most 5 clears ...
+const CLEAR_LIMIT_WINDOW_MS = 5000; // ... per 5 seconds per connection
+
 module.exports = (io, socket) => {
   let windowStart = Date.now();
   let count = 0;
+  let clearWindowStart = Date.now();
+  let clearCount = 0;
+
+  socket.on('draw-clear', () => {
+    const roomId = socket.data.roomId;
+    if (!roomId || !state.isInRoom(roomId, socket.id)) return;
+
+    const now = Date.now();
+    if (now - clearWindowStart >= CLEAR_LIMIT_WINDOW_MS) {
+      clearWindowStart = now;
+      clearCount = 0;
+    }
+    clearCount += 1;
+    if (clearCount > CLEAR_LIMIT_COUNT) return;
+
+    socket.to(roomId).emit('draw-clear', { socketId: socket.id, name: socket.user.name });
+  });
 
   socket.on('draw', (payload) => {
     const roomId = socket.data.roomId;

@@ -1,11 +1,18 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import usePersistentState from '../hooks/usePersistentState.js';
 import {
   DEFAULT_COLOR,
   DEFAULT_SIZE,
+  ERASER_COLOR,
+  PEN_COLORS,
+  PEN_SIZES,
   drawEnd,
   drawLatest,
   drawStroke,
+  eraserSize,
   movedEnough,
+  safeColor,
+  safeSize,
 } from '../lib/whiteboardDraw.js';
 import {
   applyView,
@@ -18,12 +25,13 @@ import {
   screenToBoardClamped,
   zoomAt,
 } from '../lib/whiteboardView.js';
-import { applyDraw, createStore, StrokeSender, trimStore } from '../lib/whiteboardSync.js';
+import { applyDraw, clearStore, createStore, StrokeSender, trimStore } from '../lib/whiteboardSync.js';
+import { StrokeGate } from '../lib/strokeGate.js';
 
 const newStrokeId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 const ZOOM_STEP = 1.4;
 
-// Whiteboard (Phase 25: shared live, with zoom and move).
+// Whiteboard (Phase 26: shared live, zoom and move, pen colours and sizes, eraser, clear).
 //
 //  - Drawing: one finger, the mouse (left button) or a pen.
 //  - Phones: two fingers zoom and move the board, so even an upright phone gets a big drawing
@@ -32,7 +40,7 @@ const ZOOM_STEP = 1.4;
 //  - Strokes are stored and sent in normalised 0..1 coordinates, so zooming and screen size
 //    only change how the same drawing is looked at.
 // The component stays mounted while hidden: strokes from other people keep arriving.
-export default function Whiteboard({ open, onClose, sendDraw, subscribeDraw }) {
+export default function Whiteboard({ open, onClose, sendDraw, subscribeDraw, sendClear, subscribeClear }) {
   const stageRef = useRef(null);
   const canvasRef = useRef(null);
   const storeRef = useRef(createStore()); // every stroke on the board, mine and remote
@@ -50,6 +58,16 @@ export default function Whiteboard({ open, onClose, sendDraw, subscribeDraw }) {
   const gestureRef = useRef(null); // running two-finger gesture
   const panRef = useRef(null); // running mouse drag-move
   const lockRef = useRef(false); // after a gesture: no drawing until every finger is lifted
+  const gateRef = useRef(null); // StrokeGate of the stroke I am drawing (touch: waits for a 2nd finger)
+
+  // Pen settings (remembered on this device)
+  const [tool, setTool] = usePersistentState('vc:boardTool', 'pen'); // 'pen' | 'eraser'
+  const [color, setColor] = usePersistentState('vc:boardColor', DEFAULT_COLOR);
+  const [size, setSize] = usePersistentState('vc:boardSize', DEFAULT_SIZE);
+  const penRef = useRef({ tool, color, size });
+  penRef.current = { tool, color, size };
+  const [confirmClear, setConfirmClear] = useState(false); // "Clear" asks once more
+  const [notice, setNotice] = useState(''); // e.g. "Ali cleared the board"
 
   const dpr = () => window.devicePixelRatio || 1;
 
@@ -66,6 +84,19 @@ export default function Whiteboard({ open, onClose, sendDraw, subscribeDraw }) {
     clipToBoard(ctx, layout);
     drawLatest(ctx, stroke, layout.bw, layout.bh);
     if (done) drawEnd(ctx, stroke, layout.bw, layout.bh);
+    ctx.restore();
+  };
+
+  // Draw a whole stroke on top of what is there (used when a stroke becomes visible)
+  const paintWhole = (stroke) => {
+    const canvas = canvasRef.current;
+    const layout = layoutRef.current;
+    if (!canvas || !layout.bw || !openRef.current) return;
+    const ctx = canvas.getContext('2d');
+    ctx.save();
+    applyView(ctx, viewRef.current, layout, dpr());
+    clipToBoard(ctx, layout);
+    drawStroke(ctx, stroke, layout.bw, layout.bh);
     ctx.restore();
   };
 
@@ -172,6 +203,31 @@ export default function Whiteboard({ open, onClose, sendDraw, subscribeDraw }) {
     [subscribeDraw]
   );
 
+  // Somebody else cleared the board
+  useEffect(
+    () =>
+      subscribeClear((message) => {
+        clearStore(storeRef.current);
+        if (strokeRef.current) storeRef.current.strokes.push(strokeRef.current); // I am mid-stroke: keep it
+        paintAll();
+        setNotice(`${(message && message.name) || 'Someone'} cleared the board`);
+      }),
+    [subscribeClear, paintAll]
+  );
+
+  // The notice disappears by itself; the "sure?" question too
+  useEffect(() => {
+    if (!notice) return undefined;
+    const timer = setTimeout(() => setNotice(''), 3500);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  useEffect(() => {
+    if (!confirmClear) return undefined;
+    const timer = setTimeout(() => setConfirmClear(false), 3500);
+    return () => clearTimeout(timer);
+  }, [confirmClear]);
+
   // ----- helpers for pointer events -----
 
   const localPoint = (event) => {
@@ -190,17 +246,37 @@ export default function Whiteboard({ open, onClose, sendDraw, subscribeDraw }) {
     height: layoutRef.current.bh * viewRef.current.zoom,
   });
 
+  // The stroke is over (finger lifted). A stroke that is still waiting for a possible second
+  // finger (a quick tap or a very short line) becomes real now.
   const finishStroke = () => {
     const stroke = strokeRef.current;
     if (!stroke) return;
+    if (gateRef.current) gateRef.current.commit();
     paintLatest(stroke, true);
     if (senderRef.current) senderRef.current.end();
     strokeRef.current = null;
+    gateRef.current = null;
     drawPointerRef.current = null;
   };
 
+  // A second finger landed while the first stroke was still pending: it was the start of a
+  // zoom gesture, so forget the stroke. Nothing was painted or sent yet.
+  const discardPendingStroke = () => {
+    const stroke = strokeRef.current;
+    const gate = gateRef.current;
+    if (!stroke || !gate || !gate.discard()) return false;
+    const { strokes } = storeRef.current;
+    const index = strokes.lastIndexOf(stroke);
+    if (index >= 0) strokes.splice(index, 1);
+    strokeRef.current = null;
+    gateRef.current = null;
+    drawPointerRef.current = null;
+    return true;
+  };
+
   const startGesture = () => {
-    finishStroke(); // a second finger means: zoom, not draw
+    // a second finger means: zoom, not draw
+    if (!discardPendingStroke()) finishStroke();
     lockRef.current = true;
     const [a, b] = Array.from(pointersRef.current.values());
     gestureRef.current = {
@@ -232,17 +308,27 @@ export default function Whiteboard({ open, onClose, sendDraw, subscribeDraw }) {
     if (lockRef.current || drawPointerRef.current !== null) return;
 
     drawPointerRef.current = e.pointerId;
+    const pen = penRef.current;
+    const erasing = pen.tool === 'eraser';
     const stroke = {
       id: newStrokeId(),
-      color: DEFAULT_COLOR,
-      size: DEFAULT_SIZE,
+      color: erasing ? ERASER_COLOR : safeColor(pen.color),
+      size: erasing ? eraserSize(pen.size) : safeSize(pen.size),
       points: [toBoard(e)],
     };
     strokeRef.current = stroke;
     storeRef.current.strokes.push(stroke);
     trimStore(storeRef.current);
-    paintLatest(stroke, false);
-    if (senderRef.current) senderRef.current.begin(stroke);
+
+    // Mouse / pen: the stroke is visible and sent at once. Finger: it waits a split second
+    // (StrokeGate) in case a second finger arrives, which would make this a zoom gesture.
+    gateRef.current = new StrokeGate({
+      deferred: e.pointerType === 'touch',
+      onCommit: () => {
+        paintWhole(stroke);
+        if (senderRef.current) senderRef.current.begin(stroke);
+      },
+    });
   };
 
   const onPointerMove = (e) => {
@@ -273,7 +359,8 @@ export default function Whiteboard({ open, onClose, sendDraw, subscribeDraw }) {
 
     // One finger / mouse: draw
     const stroke = strokeRef.current;
-    if (!stroke || e.pointerId !== drawPointerRef.current) return;
+    const gate = gateRef.current;
+    if (!stroke || !gate || e.pointerId !== drawPointerRef.current) return;
     const { width, height } = boardPixels();
     // The browser can batch several positions into one event: use them all for smooth lines
     const events = e.nativeEvent.getCoalescedEvents ? e.nativeEvent.getCoalescedEvents() : [];
@@ -282,9 +369,9 @@ export default function Whiteboard({ open, onClose, sendDraw, subscribeDraw }) {
       const last = stroke.points[stroke.points.length - 1];
       if (!movedEnough(last, point, width, height)) return;
       stroke.points.push(point);
-      paintLatest(stroke, false);
+      if (gate.committed) paintLatest(stroke, false); // pending: shown all at once when committed
     });
-    if (senderRef.current) senderRef.current.touch();
+    if (gate.committed && senderRef.current) senderRef.current.touch();
   };
 
   const onPointerUp = (e) => {
@@ -298,15 +385,19 @@ export default function Whiteboard({ open, onClose, sendDraw, subscribeDraw }) {
       if (pointersRef.current.size < 2) gestureRef.current = null;
     } else if (strokeRef.current && e.pointerId === drawPointerRef.current) {
       const stroke = strokeRef.current;
-      if (e.type === 'pointerup') {
-        const { width, height } = boardPixels();
-        const point = toBoard(e);
-        if (movedEnough(stroke.points[stroke.points.length - 1], point, width, height)) {
-          stroke.points.push(point);
-          paintLatest(stroke, false);
+      if (e.type === 'pointercancel' && discardPendingStroke()) {
+        // the browser took the touch for itself (a system gesture): not a drawing
+      } else {
+        if (e.type === 'pointerup') {
+          const { width, height } = boardPixels();
+          const point = toBoard(e);
+          if (movedEnough(stroke.points[stroke.points.length - 1], point, width, height)) {
+            stroke.points.push(point);
+            if (gateRef.current && gateRef.current.committed) paintLatest(stroke, false);
+          }
         }
+        finishStroke();
       }
-      finishStroke();
     }
     if (pointersRef.current.size === 0) lockRef.current = false;
   };
@@ -340,10 +431,17 @@ export default function Whiteboard({ open, onClose, sendDraw, subscribeDraw }) {
 
   const fitBoard = () => setView({ ...DEFAULT_VIEW });
 
-  const clearBoard = () => {
+  // "Clear" wipes the board for EVERYBODY, so it asks once more before doing it
+  const onClearClick = () => {
+    if (!confirmClear) {
+      setConfirmClear(true);
+      return;
+    }
+    setConfirmClear(false);
     finishStroke();
-    storeRef.current = createStore();
+    clearStore(storeRef.current);
     paintAll();
+    if (sendClear) sendClear();
   };
 
   return (
@@ -351,7 +449,9 @@ export default function Whiteboard({ open, onClose, sendDraw, subscribeDraw }) {
       <div className="board-toolbar">
         <div className="board-title">
           <strong>Whiteboard</strong>
-          <span className="muted small-text board-hint">Two fingers: zoom and move</span>
+          <span className={`muted small-text board-hint ${notice ? 'notice' : ''}`}>
+            {notice || 'Two fingers: zoom and move'}
+          </span>
         </div>
         <div className="board-tools">
           <button className="secondary small-btn" onClick={() => zoomButton(1 / ZOOM_STEP)} aria-label="Zoom out">
@@ -363,18 +463,87 @@ export default function Whiteboard({ open, onClose, sendDraw, subscribeDraw }) {
           <button className="secondary small-btn" onClick={fitBoard}>
             Fit
           </button>
-          <button className="secondary small-btn" onClick={clearBoard}>
-            Clear
+          <button
+            className={`small-btn ${confirmClear ? 'danger' : 'secondary'}`}
+            onClick={onClearClick}
+            title="Clears the board for everyone"
+          >
+            {confirmClear ? 'Sure? Clear all' : 'Clear'}
           </button>
           <button className="secondary small-btn" onClick={onClose}>
             Close
           </button>
         </div>
       </div>
+
+      <div className="board-palette" role="toolbar" aria-label="Drawing tools">
+        <button
+          className={`tool-btn ${tool === 'pen' ? 'selected' : ''}`}
+          onClick={() => setTool('pen')}
+          aria-pressed={tool === 'pen'}
+        >
+          Pen
+        </button>
+        <button
+          className={`tool-btn ${tool === 'eraser' ? 'selected' : ''}`}
+          onClick={() => setTool('eraser')}
+          aria-pressed={tool === 'eraser'}
+        >
+          Eraser
+        </button>
+
+        <span className="palette-sep" />
+
+        {PEN_COLORS.map((c) => (
+          <button
+            key={c.value}
+            className={`swatch ${tool === 'pen' && safeColor(color) === c.value ? 'selected' : ''}`}
+            style={{ background: c.value }}
+            onClick={() => {
+              setColor(c.value);
+              setTool('pen');
+            }}
+            aria-label={`Colour ${c.name}`}
+            title={c.name}
+          />
+        ))}
+        <input
+          type="color"
+          className="color-input"
+          value={safeColor(color)}
+          onChange={(e) => {
+            setColor(e.target.value);
+            setTool('pen');
+          }}
+          aria-label="Custom colour"
+          title="Custom colour"
+        />
+
+        <span className="palette-sep" />
+
+        {PEN_SIZES.map((n) => (
+          <button
+            key={n}
+            className={`size-btn ${safeSize(size) === n ? 'selected' : ''}`}
+            onClick={() => setSize(n)}
+            aria-label={`Brush size ${n}`}
+            title={`Size ${n}`}
+          >
+            <span
+              className="size-dot"
+              style={{
+                width: `${Math.round(4 + n * 0.7)}px`,
+                height: `${Math.round(4 + n * 0.7)}px`,
+                background: tool === 'eraser' ? '#ffffff' : safeColor(color),
+              }}
+            />
+          </button>
+        ))}
+      </div>
       <div className="board-stage" ref={stageRef}>
         <canvas
           ref={canvasRef}
-          className="board-canvas"
+          className={`board-canvas ${tool === 'eraser' ? 'eraser' : ''}`}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
