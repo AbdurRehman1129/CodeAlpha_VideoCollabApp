@@ -5,9 +5,12 @@ import Login from './pages/Login.jsx';
 import Register from './pages/Register.jsx';
 import Lobby from './pages/Lobby.jsx';
 import Room from './pages/Room.jsx';
+import ConfigWarning from './components/ConfigWarning.jsx';
 
 export default function App() {
   return (
+    <>
+    <ConfigWarning />
     <Routes>
       <Route
         path="/"
@@ -43,5 +46,6 @@ export default function App() {
       />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </>
   );
 }

@@ -1239,3 +1239,23 @@ button.danger:hover:not(:disabled) {
 .turn-note {
   margin: 12px 0 0;
 }
+
+/* ---------- Phase 33: deployment ---------- */
+.config-warning {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 100;
+  padding: 10px 16px;
+  background: #5a1f27;
+  color: #ffd6da;
+  font-size: 0.9rem;
+  text-align: center;
+}
+
+.config-warning code {
+  background: rgba(0, 0, 0, 0.3);
+  padding: 1px 5px;
+  border-radius: 4px;
+}

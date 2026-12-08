@@ -1,0 +1,29 @@
+# Optional: Render "Blueprint". Render > New > Blueprint > pick this repo, and it creates the
+# backend service with these settings. Values marked sync:false are asked for in the dashboard
+# (they are secrets, so they are never stored in Git).
+services:
+  - type: web
+    name: videocollab-api
+    runtime: node
+    rootDir: server
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "1"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 7d
+      - key: CLIENT_URL
+        sync: false
+      - key: MONGO_URI
+        sync: false
+      - key: METERED_DOMAIN
+        sync: false
+      - key: METERED_API_KEY
+        sync: false

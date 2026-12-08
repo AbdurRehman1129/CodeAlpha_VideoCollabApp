@@ -27,6 +27,9 @@ app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(cors({ origin: corsOrigin, credentials: true }));
 app.use(express.json({ limit: '10kb' })); // no request here needs more than a few hundred bytes
 
+// The address of the API itself, so opening it in a browser shows that it is alive
+app.get('/', (req, res) => res.json({ status: 'ok', service: 'VideoCollab API', health: '/api/health' }));
+
 // Health check: used for testing now and for deployment later
 app.get('/api/health', (req, res) => {
   const states = ['disconnected', 'connected', 'connecting', 'disconnecting'];

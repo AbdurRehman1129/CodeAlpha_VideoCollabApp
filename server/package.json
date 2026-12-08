@@ -11,7 +11,8 @@
     "test:chat": "node scripts/test-chat.js",
     "test:security": "node scripts/test-security.js",
     "test:ice": "node scripts/test-ice.js",
-    "check:turn": "node scripts/check-turn.js"
+    "check:turn": "node scripts/check-turn.js",
+    "test:deploy": "node scripts/test-deploy.js"
   },
   "license": "ISC",
   "dependencies": {
@@ -31,5 +32,8 @@
   },
   "overrides": {
     "ws": "^8.23.1"
+  },
+  "engines": {
+    "node": ">=18"
   }
 }
