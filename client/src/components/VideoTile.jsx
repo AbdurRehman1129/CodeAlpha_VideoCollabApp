@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import useAudioLevel from '../hooks/useAudioLevel.js';
-import { MicOffIcon } from './icons.jsx';
+import { MicIcon, MicOffIcon, VideoIcon, VideoOffIcon } from './icons.jsx';
 
 const initial = (name = '?') => name.trim().charAt(0).toUpperCase() || '?';
 
@@ -22,6 +22,13 @@ export default function VideoTile({
   speakerOn = true,
   sharing = false,
   mirror = isLocal,
+  isHost = false, // this person is the meeting host (shows a small badge)
+  // Host controls: when I am the host, clicking somebody else's tile shows mic / camera buttons
+  controllable = false,
+  selected = false,
+  onSelect,
+  onMicAction,
+  onCameraAction,
 }) {
   const videoRef = useRef(null);
   const [blocked, setBlocked] = useState(false); // browser refused to autoplay with sound
@@ -55,8 +62,16 @@ export default function VideoTile({
     if (video) video.play().then(() => setBlocked(false)).catch(() => {});
   };
 
+  const stop = (fn) => (e) => {
+    e.stopPropagation(); // the buttons must not close the overlay by clicking the tile
+    fn();
+  };
+
   return (
-    <div className="video-tile">
+    <div
+      className={`video-tile ${controllable ? 'controllable' : ''} ${selected ? 'selected' : ''}`}
+      onClick={controllable ? onSelect : undefined}
+    >
       <video
         ref={videoRef}
         autoPlay
@@ -70,6 +85,7 @@ export default function VideoTile({
       <div className="tile-label">
         {name}
         {isLocal && ' (You)'}
+        {isHost && <span className="host-badge">Host</span>}
         {sharing && <span className="tile-status"> · sharing screen</span>}
         {status && <span className="tile-status"> · {status}</span>}
       </div>
@@ -83,6 +99,27 @@ export default function VideoTile({
       {isLocal && hasAudio && micOn && (
         <div className="mic-meter" title="Microphone level">
           <div className="mic-meter-fill" style={{ width: `${level}%` }} />
+        </div>
+      )}
+
+      {controllable && selected && (
+        <div className="host-tools" role="group" aria-label={`Controls for ${name}`}>
+          <button
+            className={`host-tool ${micOn ? 'danger' : ''}`}
+            onClick={stop(onMicAction)}
+            title={micOn ? `Mute ${name}` : `Ask ${name} to unmute`}
+          >
+            {micOn ? <MicOffIcon size={20} /> : <MicIcon size={20} />}
+            <span>{micOn ? 'Mute' : 'Ask to unmute'}</span>
+          </button>
+          <button
+            className={`host-tool ${cameraOn ? 'danger' : ''}`}
+            onClick={stop(onCameraAction)}
+            title={cameraOn ? `Turn off ${name}'s camera` : `Ask ${name} to turn the camera on`}
+          >
+            {cameraOn ? <VideoOffIcon size={20} /> : <VideoIcon size={20} />}
+            <span>{cameraOn ? 'Stop camera' : 'Ask to start camera'}</span>
+          </button>
         </div>
       )}
 

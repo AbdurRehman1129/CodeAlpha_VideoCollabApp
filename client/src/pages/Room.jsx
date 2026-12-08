@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import api from '../api/axios.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -11,6 +11,7 @@ import useFileTransfer from '../hooks/useFileTransfer.js';
 import useWhiteboardSocket from '../hooks/useWhiteboardSocket.js';
 import useRoomKey from '../hooks/useRoomKey.js';
 import useIceServers from '../hooks/useIceServers.js';
+import useJoinRequests from '../hooks/useJoinRequests.js';
 import useLeaveOnUnload from '../hooks/useLeaveOnUnload.js';
 import usePersistentState from '../hooks/usePersistentState.js';
 import { getSocket } from '../socket/socket.js';
@@ -20,6 +21,7 @@ import VideoGrid from '../components/VideoGrid.jsx';
 import ChatPanel from '../components/ChatPanel.jsx';
 import FilePanel from '../components/FilePanel.jsx';
 import Whiteboard from '../components/Whiteboard.jsx';
+import JoinRequests from '../components/JoinRequests.jsx';
 import { describeConnectionState, forceRelay, isBusyState } from '../lib/webrtc.js';
 
 const initial = (name = '?') => name.trim().charAt(0).toUpperCase() || '?';
@@ -41,6 +43,13 @@ export default function Room() {
   const [sidePanel, setSidePanel] = useState(() => (window.innerWidth >= 900 ? 'people' : null));
   const togglePanel = (name) => setSidePanel((cur) => (cur === name ? null : name));
   const [boardOpen, setBoardOpen] = useState(false);
+  const [confirmEnd, setConfirmEnd] = useState(false); // host: "end for everyone" dialog
+  const [ending, setEnding] = useState(false);
+  const [endError, setEndError] = useState('');
+  const [selectedId, setSelectedId] = useState(null); // host: the tile whose controls are open
+  const [toast, setToast] = useState(''); // short message at the top of the call
+  const [hostAsk, setHostAsk] = useState(null); // { action, by }: the host asks me to unmute / start camera
+  const isHost = !!room && !!room.host && String(room.host.id) === String(user.id);
 
   // 1) Check through the REST API that the room exists
   useEffect(() => {
@@ -65,6 +74,8 @@ export default function Room() {
     cameraOn,
     toggleMic,
     toggleCamera,
+    setMic,
+    setCamera,
     hasAudio,
     hasVideo,
   } = useMedia(!!room && !ended);
@@ -106,7 +117,67 @@ export default function Room() {
     error: socketError,
     mySocketId,
     offline,
+    endedBy,
   } = useRoomSocket(roomId, socketEnabled);
+
+  // Host: people waiting to be let in
+  const joinRequests = useJoinRequests(socketEnabled && isHost);
+
+  // Short message, disappears by itself
+  const showToast = useCallback((text) => {
+    setToast(text);
+    setTimeout(() => setToast((cur) => (cur === text ? '' : cur)), 4000);
+  }, []);
+
+  // The host controls my microphone / camera
+  useEffect(() => {
+    if (!socketEnabled || status !== 'joined') return undefined;
+    const socket = getSocket();
+    if (!socket) return undefined;
+    const onHostControl = ({ action, by }) => {
+      if (action === 'mute') {
+        setMic(false);
+        showToast(`${by} muted your microphone`);
+      } else if (action === 'camera-off') {
+        setCamera(false);
+        showToast(`${by} turned off your camera`);
+      } else if (action === 'ask-unmute' || action === 'ask-camera-on') {
+        setHostAsk({ action, by }); // only a request: it is my decision
+      }
+    };
+    socket.on('host-control', onHostControl);
+    return () => socket.off('host-control', onHostControl);
+  }, [socketEnabled, status, setMic, setCamera, showToast]);
+
+  // Host: mute / camera-off (forced) or ask to unmute / start the camera (a request)
+  const hostAct = (peer, action) => {
+    const socket = getSocket();
+    if (!socket || !socket.connected) return showToast('You are offline right now');
+    socket.emit('host-control', { to: peer.socketId, action }, (res) => {
+      if (res && res.ok) {
+        showToast(
+          action === 'mute'
+            ? `${peer.name} was muted`
+            : action === 'camera-off'
+              ? `${peer.name}'s camera was turned off`
+              : `Asked ${peer.name}`
+        );
+      } else {
+        showToast((res && res.message) || 'Could not do that');
+      }
+    });
+    setSelectedId(null);
+  };
+
+  // The open tile controls close by themselves, and when that person leaves
+  useEffect(() => {
+    if (!selectedId) return undefined;
+    const t = setTimeout(() => setSelectedId(null), 8000);
+    return () => clearTimeout(t);
+  }, [selectedId]);
+  useEffect(() => {
+    if (selectedId && !peers.some((p) => p.socketId === selectedId)) setSelectedId(null);
+  }, [peers, selectedId]);
 
   // Text chat (listens even while the panel is closed, for the unread badge)
   // The room's encryption key comes from the invite link (#key=...), never from the server
@@ -160,10 +231,30 @@ export default function Room() {
   // Leave at once when the tab is closed (phones included)
   useLeaveOnUnload(socketEnabled);
 
-  // Same account joined from another tab/device: stop camera, mic and connections here
+  // Same account joined from another tab/device, or the host ended the meeting:
+  // stop camera, mic and connections here
   useEffect(() => {
-    if (status === 'replaced') setEnded(true);
+    if (status === 'replaced' || status === 'ended') setEnded(true);
   }, [status]);
+
+  // Host: delete the room for everybody (the server then tells every participant)
+  const endForEveryone = () => {
+    const socket = getSocket();
+    if (!socket || !socket.connected) {
+      setEndError('You are offline right now. Try again when the connection is back.');
+      return;
+    }
+    setEnding(true);
+    setEndError('');
+    socket.emit('end-room', (res) => {
+      setEnding(false);
+      if (res && res.ok) {
+        setConfirmEnd(false);
+      } else {
+        setEndError((res && res.message) || 'Could not end the meeting');
+      }
+    });
+  };
 
   // Tell everyone whether my mic/camera are on (also sent again after every (re)join)
   const sendMicOn = micOn && hasAudio;
@@ -194,6 +285,52 @@ export default function Room() {
         <div className="card">
           <h1>Room unavailable</h1>
           <div className="error">{error}</div>
+          <button onClick={() => navigate('/', { replace: true })}>Back to lobby</button>
+        </div>
+      </div>
+    );
+  }
+
+  if (status === 'waiting') {
+    return (
+      <div className="center-screen">
+        <div className="card end-card">
+          <span className="spinner big" aria-hidden="true" />
+          <h1>Waiting for the host</h1>
+          <p className="muted">
+            {room.host?.name ? `${room.host.name} will` : 'The host will'} let you in soon. You can
+            leave this page open.
+          </p>
+          <button className="secondary" onClick={() => navigate('/', { replace: true })}>
+            Cancel
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (status === 'denied') {
+    return (
+      <div className="center-screen">
+        <div className="card end-card">
+          <h1>Request declined</h1>
+          <p className="muted">The host did not let you into this meeting.</p>
+          <button onClick={() => navigate('/', { replace: true })}>Back to lobby</button>
+        </div>
+      </div>
+    );
+  }
+
+  if (status === 'ended') {
+    return (
+      <div className="center-screen">
+        <div className="card end-card">
+          <div className="end-icon" aria-hidden="true">✓</div>
+          <h1>Meeting ended</h1>
+          <p className="muted">
+            {endedBy ? `${endedBy} ended this meeting for everyone.` : 'The host ended this meeting.'}{' '}
+            The room ID no longer works.
+          </p>
           <button onClick={() => navigate('/', { replace: true })}>Back to lobby</button>
         </div>
       </div>
@@ -326,6 +463,7 @@ export default function Room() {
                   cameraOn={cameraOn}
                   sharing={sharing}
                   mirror={!sharing}
+                  isHost={isHost}
                 />
                 {visiblePeers.map((p) => (
                   <VideoTile
@@ -338,6 +476,12 @@ export default function Room() {
                     cameraOn={p.cameraOn}
                     speakerOn={speakerOn}
                     sharing={p.sharing}
+                    isHost={p.isHost}
+                    controllable={isHost}
+                    selected={selectedId === p.socketId}
+                    onSelect={() => setSelectedId((cur) => (cur === p.socketId ? null : p.socketId))}
+                    onMicAction={() => hostAct(p, p.micOn ? 'mute' : 'ask-unmute')}
+                    onCameraAction={() => hostAct(p, p.cameraOn ? 'camera-off' : 'ask-camera-on')}
                   />
                 ))}
               </VideoGrid>
@@ -369,10 +513,77 @@ export default function Room() {
                 boardActivity={boardActivity}
                 onToggleBoard={() => setBoardOpen((open) => !open)}
                 onLeave={() => navigate('/', { replace: true })}
+                isHost={isHost}
+                onEndForAll={() => {
+                  setEndError('');
+                  setConfirmEnd(true);
+                }}
               />
             </>
           )}
         </main>
+
+        {isHost && (
+          <JoinRequests requests={joinRequests.requests} onAdmit={joinRequests.admit} onDeny={joinRequests.deny} />
+        )}
+
+        {toast && (
+          <div className="toast" role="status">
+            {toast}
+          </div>
+        )}
+
+        {hostAsk && (
+          <div className="ask-card" role="alertdialog" aria-live="assertive">
+            <p>
+              <strong>{hostAsk.by}</strong>{' '}
+              {hostAsk.action === 'ask-unmute'
+                ? 'asks you to unmute your microphone.'
+                : 'asks you to turn on your camera.'}
+            </p>
+            <div className="modal-actions">
+              <button className="secondary small-btn" onClick={() => setHostAsk(null)}>
+                Not now
+              </button>
+              <button
+                className="small-btn"
+                onClick={() => {
+                  if (hostAsk.action === 'ask-unmute') setMic(true);
+                  else setCamera(true);
+                  setHostAsk(null);
+                }}
+              >
+                {hostAsk.action === 'ask-unmute' ? 'Unmute' : 'Turn on camera'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {confirmEnd && (
+          <div className="modal-backdrop" role="presentation" onClick={() => !ending && setConfirmEnd(false)}>
+            <div
+              className="modal"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="end-title"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h2 id="end-title">End meeting for everyone?</h2>
+              <p className="muted">
+                Everyone is removed and this room ID stops working. Nobody can join it again.
+              </p>
+              {endError && <div className="error">{endError}</div>}
+              <div className="modal-actions">
+                <button className="secondary small-btn" onClick={() => setConfirmEnd(false)} disabled={ending}>
+                  Cancel
+                </button>
+                <button className="danger small-btn" onClick={endForEveryone} disabled={ending}>
+                  {ending ? 'Ending...' : 'End for everyone'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         <ChatPanel
           open={sidePanel === 'chat'}
@@ -408,6 +619,7 @@ export default function Room() {
               <span className="p-name">
                 {user.name} <em>(You)</em>
               </span>
+              {isHost && <span className="tag host-tag">Host</span>}
               <span className="tag">{shortId(mySocketId)}</span>
             </li>
             {participants.map((p) => {
@@ -416,6 +628,7 @@ export default function Room() {
                 <li className="participant" key={p.socketId}>
                   <span className="avatar">{initial(p.name)}</span>
                   <span className="p-name">{p.name}</span>
+                  {p.isHost && <span className="tag host-tag">Host</span>}
                   {route && (
                     <span
                       className={`tag route-${route}`}

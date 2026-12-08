@@ -1259,3 +1259,434 @@ button.danger:hover:not(:disabled) {
   padding: 1px 5px;
   border-radius: 4px;
 }
+
+/* ================= Room lifecycle UI + animations ================= */
+
+/* ----- "End for everyone" button, confirm dialog, meeting-ended screen ----- */
+.ctrl-btn.end-all {
+  background: transparent;
+  color: var(--danger);
+  border-color: var(--danger);
+}
+.ctrl-btn.end-all:hover:not(:disabled) {
+  background: rgba(255, 92, 108, 0.15);
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(5, 7, 11, 0.7);
+  backdrop-filter: blur(3px);
+  animation: fade-in 0.18s ease-out;
+}
+.modal {
+  width: 100%;
+  max-width: 400px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 24px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+  animation: pop-in 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+.modal h2 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+.modal p {
+  margin: 0;
+}
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.end-card {
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+}
+.end-card p {
+  margin: 0;
+}
+.end-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.6rem;
+  color: #3ddc97;
+  border: 2px solid #3ddc97;
+  animation: pop-in 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.4);
+}
+
+/* ----- keyframes ----- */
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes slide-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes live-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(61, 220, 151, 0.55);
+  }
+  70% {
+    box-shadow: 0 0 0 7px rgba(61, 220, 151, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(61, 220, 151, 0);
+  }
+}
+@keyframes blink {
+  50% {
+    opacity: 0.35;
+  }
+}
+@keyframes glow-drift {
+  0%,
+  100% {
+    transform: translate(0, 0) scale(1);
+  }
+  50% {
+    transform: translate(40px, -30px) scale(1.15);
+  }
+}
+
+/* ----- pages and cards ----- */
+.card {
+  animation: rise-in 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.error,
+.warning {
+  animation: rise-in 0.25s ease-out both;
+}
+
+/* soft moving glow behind the login / lobby / message screens */
+.center-screen {
+  position: relative;
+  overflow: hidden;
+}
+.center-screen::before,
+.center-screen::after {
+  content: '';
+  position: absolute;
+  width: 420px;
+  height: 420px;
+  border-radius: 50%;
+  filter: blur(90px);
+  opacity: 0.18;
+  pointer-events: none;
+  animation: glow-drift 14s ease-in-out infinite;
+}
+.center-screen::before {
+  background: var(--primary);
+  top: -120px;
+  left: -100px;
+}
+.center-screen::after {
+  background: #8a5cff;
+  bottom: -140px;
+  right: -100px;
+  animation-delay: -7s;
+}
+.center-screen > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* ----- buttons ----- */
+button {
+  transition: background-color 0.15s ease, transform 0.12s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+}
+button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.ctrl-btn {
+  transition: background-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+.ctrl-btn:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+}
+.ctrl-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+.controls-bar {
+  animation: rise-in 0.5s ease-out both;
+}
+
+/* ----- room ----- */
+.room-header {
+  animation: fade-in 0.4s ease-out both;
+}
+.video-tile {
+  animation: pop-in 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.status-pill.ok::before,
+.status-pill.wait::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: middle;
+}
+.status-pill.ok::before {
+  animation: live-pulse 2s ease-out infinite;
+}
+.status-pill.wait::before {
+  animation: blink 1s ease-in-out infinite;
+}
+.share-banner {
+  animation: rise-in 0.3s ease-out both;
+}
+
+/* ----- side panels slide in when they open ----- */
+.chat-panel.open,
+.participants-panel.open,
+.file-panel.open {
+  animation: slide-in-right 0.25s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.participant {
+  animation: slide-in-left 0.3s ease-out both;
+}
+.chat-msg {
+  animation: rise-in 0.2s ease-out both;
+}
+.unread-badge {
+  animation: pop-in 0.25s cubic-bezier(0.2, 0.9, 0.3, 1.5) both;
+}
+
+/* Respect people who turned animations off in their system settings */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ================= Waiting room + host controls ================= */
+.spinner.big {
+  width: 44px;
+  height: 44px;
+  border-width: 4px;
+  border-color: rgba(255, 255, 255, 0.15);
+  border-top-color: var(--primary);
+}
+
+/* ----- people waiting to join (host) ----- */
+.join-requests {
+  position: fixed;
+  top: calc(64px + env(safe-area-inset-top, 0px));
+  right: 16px;
+  z-index: 40;
+  width: min(360px, calc(100vw - 32px));
+  padding: 14px;
+  background: var(--panel);
+  border: 1px solid var(--primary);
+  border-radius: 14px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55);
+  animation: slide-in-right 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.join-requests-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.join-requests-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 40vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.join-request {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  animation: rise-in 0.25s ease-out both;
+}
+.join-request .p-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.join-request .small-btn {
+  padding: 6px 12px;
+}
+.jr-error {
+  margin-bottom: 8px;
+}
+
+/* ----- host controls on a tile ----- */
+.video-tile.controllable {
+  cursor: pointer;
+}
+.video-tile.controllable:hover {
+  border-color: var(--primary);
+}
+.video-tile.selected {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary);
+}
+.host-tools {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px;
+  background: rgba(5, 7, 11, 0.62);
+  backdrop-filter: blur(2px);
+  animation: fade-in 0.15s ease-out both;
+}
+.host-tool {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 999px;
+  background: #262d3b;
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 0.85rem;
+  animation: pop-in 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.3) both;
+}
+.host-tool.danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+.host-tool:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+.host-tool.danger:hover:not(:disabled) {
+  background: #e84a5a;
+}
+.host-badge,
+.tag.host-tag {
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  background: rgba(79, 124, 255, 0.2);
+  color: #9db6ff;
+  border: 1px solid rgba(79, 124, 255, 0.5);
+}
+
+/* ----- toast and "host asks you" card ----- */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 45;
+  max-width: calc(100vw - 32px);
+  padding: 10px 16px;
+  background: #222a38;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.9rem;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  animation: toast-in 0.25s ease-out both;
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 10px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+.ask-card {
+  position: fixed;
+  left: 50%;
+  bottom: calc(100px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 46;
+  width: min(380px, calc(100vw - 32px));
+  padding: 14px 16px;
+  background: var(--panel);
+  border: 1px solid var(--primary);
+  border-radius: 14px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55);
+  animation: toast-in 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.ask-card p {
+  margin: 0 0 6px;
+}

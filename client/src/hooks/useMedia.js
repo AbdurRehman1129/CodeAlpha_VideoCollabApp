@@ -128,6 +128,8 @@ export default function useMedia(enabled = true) {
     cameraOn,
     toggleMic,
     toggleCamera,
+    setMic: setMicOn, // used when the host mutes me / I accept "please unmute"
+    setCamera: setCameraOn,
     hasAudio,
     hasVideo,
   };

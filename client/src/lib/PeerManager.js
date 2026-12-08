@@ -67,6 +67,7 @@ export default class PeerManager {
       return {
         socketId: p.id,
         userId: user ? user.userId : null,
+        isHost: user ? user.isHost === true : false,
         name: user ? user.name : 'Guest',
         micOn: user ? user.micOn !== false : true,
         cameraOn: user ? user.cameraOn !== false : true,

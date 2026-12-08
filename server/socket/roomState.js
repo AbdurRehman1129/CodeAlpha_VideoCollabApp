@@ -13,7 +13,14 @@ const getUsers = (roomId) => {
   return room ? Array.from(room.values()) : [];
 };
 
+const getUser = (roomId, socketId) => {
+  const room = rooms.get(roomId);
+  return (room && room.get(socketId)) || null;
+};
+
 const getUserCount = (roomId) => (rooms.has(roomId) ? rooms.get(roomId).size : 0);
+
+const getRoomIds = () => Array.from(rooms.keys());
 
 const isFull = (roomId) => getUserCount(roomId) >= MAX_USERS_PER_ROOM;
 
@@ -47,10 +54,75 @@ const removeUser = (roomId, socketId) => {
   return user;
 };
 
+// ---------- waiting room (people who asked to join and are not in yet) ----------
+// waiting: roomId -> Map(socketId -> { socketId, userId, name, requestedAt })
+const MAX_WAITING_PER_ROOM = 20;
+const DENY_COOLDOWN_MS = 60 * 1000; // after a "Deny", the same account must wait a minute
+const waiting = new Map();
+const denied = new Map(); // `${roomId}:${userId}` -> time until which asking again is refused
+
+const getWaiting = (roomId) => (waiting.has(roomId) ? Array.from(waiting.get(roomId).values()) : []);
+
+const getWaitingUser = (roomId, socketId) => {
+  const list = waiting.get(roomId);
+  return (list && list.get(socketId)) || null;
+};
+
+// One request per account: an older request of the same account is replaced.
+// -> { ok: false } when the list is full, otherwise { ok: true, replaced: [older entries] }
+const addWaiting = (roomId, entry) => {
+  if (!waiting.has(roomId)) waiting.set(roomId, new Map());
+  const list = waiting.get(roomId);
+  const replaced = [];
+  list.forEach((w) => {
+    if (w.userId === entry.userId && w.socketId !== entry.socketId) replaced.push(w);
+  });
+  if (list.size - replaced.length >= MAX_WAITING_PER_ROOM && !list.has(entry.socketId)) {
+    return { ok: false, replaced: [] };
+  }
+  replaced.forEach((w) => list.delete(w.socketId));
+  list.set(entry.socketId, entry);
+  return { ok: true, replaced };
+};
+
+const removeWaiting = (roomId, socketId) => {
+  const list = waiting.get(roomId);
+  if (!list) return null;
+  const entry = list.get(socketId) || null;
+  list.delete(socketId);
+  if (list.size === 0) waiting.delete(roomId);
+  return entry;
+};
+
+const clearWaiting = (roomId) => {
+  const entries = getWaiting(roomId);
+  waiting.delete(roomId);
+  return entries;
+};
+
+const denyUser = (roomId, userId) => {
+  const now = Date.now();
+  denied.forEach((until, key) => {
+    if (until <= now) denied.delete(key); // forget old entries
+  });
+  denied.set(`${roomId}:${userId}`, now + DENY_COOLDOWN_MS);
+};
+const isDenied = (roomId, userId) => (denied.get(`${roomId}:${userId}`) || 0) > Date.now();
+
 module.exports = {
+  getUser,
+  getWaiting,
+  getWaitingUser,
+  addWaiting,
+  removeWaiting,
+  clearWaiting,
+  denyUser,
+  isDenied,
+  MAX_WAITING_PER_ROOM,
   MAX_USERS_PER_ROOM,
   getUsers,
   getUserCount,
+  getRoomIds,
   isFull,
   isInRoom,
   addUser,

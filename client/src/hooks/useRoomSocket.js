@@ -6,7 +6,9 @@ import { connectSocket, disconnectSocket } from '../socket/socket.js';
 const isAuthError = (err) => /^authentication error/i.test((err && err.message) || '');
 
 // Connects to the server, joins the room and keeps the participant list up to date.
-// status: 'idle' | 'connecting' | 'joined' | 'error' | 'replaced'
+// status: 'idle' | 'connecting' | 'joined' | 'error' | 'replaced' | 'ended' | 'waiting' | 'denied'
+//         ('waiting' = asked to join, the host has not answered yet; 'denied' = the host said no)
+//         ('ended' = the host ended the meeting for everyone, the room no longer exists)
 // offline: true while the connection is down and socket.io is retrying (Wi-Fi dropped, server
 //          restarting). The user stays in the room and is re-joined automatically.
 export default function useRoomSocket(roomId, enabled = true) {
@@ -15,6 +17,7 @@ export default function useRoomSocket(roomId, enabled = true) {
   const [error, setError] = useState('');
   const [mySocketId, setMySocketId] = useState(null);
   const [offline, setOffline] = useState(false);
+  const [endedBy, setEndedBy] = useState('');
 
   useEffect(() => {
     if (!enabled) return undefined;
@@ -31,7 +34,11 @@ export default function useRoomSocket(roomId, enabled = true) {
       setOffline(false);
       socket.emit('join-room', { roomId }, (res) => {
         if (!active) return;
-        if (res && res.ok) {
+        if (res && res.ok && res.waiting) {
+          joinTries = 0;
+          setStatus('waiting'); // the host has to let us in; 'join-approved' arrives later
+          setError('');
+        } else if (res && res.ok) {
           joinTries = 0;
           setMySocketId(socket.id);
           setStatus('joined');
@@ -83,6 +90,26 @@ export default function useRoomSocket(roomId, enabled = true) {
       setParticipants([]);
     };
 
+    // The host answered our request to join
+    const onApproved = () => {
+      if (active) join(); // now the same join-room call lets us in
+    };
+    const onDenied = () => {
+      if (!active) return;
+      setStatus('denied');
+      setError('');
+    };
+
+    // The host ended the meeting: the room is deleted, there is nothing to reconnect to
+    const onRoomEnded = (info) => {
+      if (!active) return;
+      setStatus('ended');
+      setEndedBy((info && info.by) || '');
+      setError('');
+      setParticipants([]);
+      setOffline(false);
+    };
+
     const onDisconnect = (reason) => {
       if (!active) return;
       setOffline(true);
@@ -99,6 +126,9 @@ export default function useRoomSocket(roomId, enabled = true) {
     socket.on('user-left', onUserLeft);
     socket.on('connect_error', onConnectError);
     socket.on('session-replaced', onSessionReplaced);
+    socket.on('room-ended', onRoomEnded);
+    socket.on('join-approved', onApproved);
+    socket.on('join-denied', onDenied);
     socket.on('disconnect', onDisconnect);
 
     if (socket.connected) join();
@@ -111,10 +141,13 @@ export default function useRoomSocket(roomId, enabled = true) {
       socket.off('user-left', onUserLeft);
       socket.off('connect_error', onConnectError);
       socket.off('session-replaced', onSessionReplaced);
+      socket.off('room-ended', onRoomEnded);
+      socket.off('join-approved', onApproved);
+      socket.off('join-denied', onDenied);
       socket.off('disconnect', onDisconnect);
       disconnectSocket(); // the server removes us from the room on disconnect
     };
   }, [roomId, enabled]);
 
-  return { participants, status, error, mySocketId, offline };
+  return { participants, status, error, mySocketId, offline, endedBy };
 }

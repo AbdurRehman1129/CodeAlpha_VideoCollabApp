@@ -6,6 +6,7 @@ const registerSignalingHandlers = require('./handlers/signaling');
 const registerMediaStateHandlers = require('./handlers/mediaState');
 const registerChatHandlers = require('./handlers/chat');
 const registerDrawHandlers = require('./handlers/draw');
+const registerHostControlHandlers = require('./handlers/hostControl');
 
 const initSocket = (httpServer) => {
   const io = new Server(httpServer, {
@@ -41,6 +42,7 @@ const initSocket = (httpServer) => {
     registerMediaStateHandlers(io, socket);
     registerChatHandlers(io, socket);
     registerDrawHandlers(io, socket);
+    registerHostControlHandlers(io, socket);
 
     socket.on('disconnect', (reason) => {
       console.log(`Socket disconnected: ${socket.user.name} (${socket.id}) - ${reason}`);

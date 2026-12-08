@@ -6,6 +6,8 @@ const { roomCreateLimiter } = require('../middleware/rateLimit');
 
 const router = express.Router();
 
+const ROOM_GONE = 'This meeting has ended or the room ID is not valid';
+
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz';
 const randomLetters = (n) =>
   Array.from({ length: n }, () => LETTERS[crypto.randomInt(LETTERS.length)]).join('');
@@ -42,11 +44,11 @@ router.get('/:roomId', protect, async (req, res, next) => {
   try {
     const roomId = req.params.roomId.toLowerCase().trim();
     if (!ROOM_ID_REGEX.test(roomId)) {
-      return res.status(404).json({ message: 'Room not found' });
+      return res.status(404).json({ message: ROOM_GONE });
     }
     const room = await Room.findOne({ roomId }).populate('host', 'name');
     if (!room) {
-      return res.status(404).json({ message: 'Room not found' });
+      return res.status(404).json({ message: ROOM_GONE });
     }
     res.json({ room: roomResponse(room) });
   } catch (err) {

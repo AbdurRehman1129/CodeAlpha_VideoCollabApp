@@ -8,6 +8,7 @@ import {
   ScreenShareIcon,
   BoardIcon,
   LeaveIcon,
+  EndAllIcon,
 } from './icons.jsx';
 
 // Bottom control bar: mic, camera, speaker, screen share (laptops only), whiteboard, leave
@@ -28,6 +29,8 @@ export default function Controls({
   onToggleSpeaker,
   onToggleShare,
   onLeave,
+  isHost = false,
+  onEndForAll,
 }) {
   return (
     <div className="controls-bar">
@@ -98,6 +101,17 @@ export default function Controls({
       >
         <LeaveIcon />
       </button>
+
+      {isHost && (
+        <button
+          className="ctrl-btn end-all"
+          onClick={onEndForAll}
+          title="End meeting for everyone"
+          aria-label="End meeting for everyone"
+        >
+          <EndAllIcon />
+        </button>
+      )}
     </div>
   );
 }
