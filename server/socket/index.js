@@ -1,4 +1,5 @@
 const { Server } = require('socket.io');
+const { allowedOrigins, corsOrigin, isProduction } = require('../config/security');
 const socketAuth = require('./auth');
 const registerRoomHandlers = require('./handlers/room');
 const registerSignalingHandlers = require('./handlers/signaling');
@@ -12,9 +13,15 @@ const initSocket = (httpServer) => {
     // disappear quickly after a network drop.
     pingInterval: 10000,
     pingTimeout: 8000,
-    cors: {
-      origin: process.env.CLIENT_URL || 'http://localhost:5173',
-      credentials: true,
+    // The largest message a client may send: SDP (<100 KB) is the biggest legitimate one
+    maxHttpBufferSize: 200 * 1024,
+    cors: { origin: corsOrigin, credentials: true },
+    // In production only our own website may open a socket. (Not in development: with
+    // `npm run dev:lan` the page is opened from the computer's LAN address.)
+    allowRequest: (req, callback) => {
+      const origin = req.headers.origin;
+      if (!isProduction() || !origin) return callback(null, true);
+      callback(null, allowedOrigins().includes(origin));
     },
   });
 

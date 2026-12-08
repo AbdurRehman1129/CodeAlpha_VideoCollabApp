@@ -2,6 +2,7 @@ const express = require('express');
 const crypto = require('crypto');
 const Room = require('../models/Room');
 const { protect } = require('../middleware/auth');
+const { roomCreateLimiter } = require('../middleware/rateLimit');
 
 const router = express.Router();
 
@@ -20,7 +21,7 @@ const roomResponse = (room) => ({
 });
 
 // POST /api/rooms  -> create a room (logged-in users)
-router.post('/', protect, async (req, res, next) => {
+router.post('/', protect, roomCreateLimiter, async (req, res, next) => {
   try {
     for (let attempt = 0; attempt < 5; attempt++) {
       try {

@@ -1,6 +1,9 @@
 const Room = require('../../models/Room');
 const state = require('../roomState');
 const whiteboard = require('../whiteboardState');
+const { createLimiter } = require('../limiter');
+
+const ROOM_ID_PATTERN = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/; // same format the REST API creates
 
 // false (default): one session per account per room. Joining again (second tab, refresh,
 // another device) ends the older session. Set ALLOW_DUPLICATE_SESSIONS=true in server/.env
@@ -14,6 +17,8 @@ const ALLOW_DUPLICATE_SESSIONS = process.env.ALLOW_DUPLICATE_SESSIONS === 'true'
 //                    whiteboard-history { reset, strokes }  (to the joiner, one or more messages:
 //                                         what was drawn before they came, Phase 27)
 module.exports = (io, socket) => {
+  const allowJoin = createLimiter(10, 10000); // join attempts hit the database: 10 per 10 seconds
+
   const leaveCurrentRoom = () => {
     const roomId = socket.data.roomId;
     if (!roomId) return;
@@ -33,8 +38,11 @@ module.exports = (io, socket) => {
 
     try {
       const raw = typeof payload === 'string' ? payload : payload && payload.roomId;
-      const roomId = String(raw || '').toLowerCase().trim();
+      if (typeof raw !== 'string') return reply({ ok: false, message: 'Room ID is required' });
+      const roomId = raw.toLowerCase().trim();
       if (!roomId) return reply({ ok: false, message: 'Room ID is required' });
+      if (!allowJoin()) return reply({ ok: false, message: 'Too many attempts, wait a moment' });
+      if (!ROOM_ID_PATTERN.test(roomId)) return reply({ ok: false, message: 'Room not found' });
 
       // Already in this room: just resend who is here
       if (socket.data.roomId === roomId) {

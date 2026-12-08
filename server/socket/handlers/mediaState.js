@@ -1,4 +1,5 @@
 const state = require('../roomState');
+const { createLimiter } = require('../limiter');
 
 // Tells everyone in the room whether my microphone / camera are on, so they can show
 // the muted badge and the "camera off" avatar. It also carries "I am sharing my screen".
@@ -11,6 +12,8 @@ const state = require('../roomState');
 // Phase 19 rule: only ONE person can share their screen at a time. The server decides,
 // because two people can click "Share" in the same second and only the server sees both.
 module.exports = (io, socket) => {
+  const allow = createLimiter(30, 5000); // toggling mic/camera/share: 30 per 5 seconds is plenty
+
   socket.on('media-state', (payload) => {
     const roomId = socket.data.roomId;
     if (!roomId || !state.isInRoom(roomId, socket.id)) return;
@@ -18,6 +21,7 @@ module.exports = (io, socket) => {
     const micOn = payload && payload.micOn;
     const cameraOn = payload && payload.cameraOn;
     if (typeof micOn !== 'boolean' || typeof cameraOn !== 'boolean') return;
+    if (!allow()) return;
 
     let sharing = payload.sharing === true; // does this person want to share their screen?
 
