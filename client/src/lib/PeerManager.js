@@ -25,13 +25,14 @@ const VIDEO_BITRATE_BY_PEERS = { 1: 1500000, 2: 900000, 3: 600000, 4: 400000 };
 // Only the CALLER re-dials a broken connection, so two offers never cross.
 //
 // onChange receives an array of:
-//   { socketId, userId, name, micOn, cameraOn, sharing, stream, state, isCaller, channelState }
+//   { socketId, userId, name, micOn, cameraOn, sharing, stream, state, isCaller, route, channelState }
 // channelState: state of the data channel: 'none' | 'connecting' | 'open' | 'closing' | 'closed'
 //
 // onData({ from, name, data }) is called for every message that arrives on any data channel.
 export default class PeerManager {
-  constructor({ socket, getLocalStream, onChange, onData }) {
+  constructor({ socket, getLocalStream, iceServers, onChange, onData }) {
     this.socket = socket;
+    this.iceServers = iceServers; // STUN + TURN list from the server (Phase 32)
     this.getLocalStream = getLocalStream;
     this.onChange = onChange;
     this.onData = onData || (() => {});
@@ -73,6 +74,7 @@ export default class PeerManager {
         stream: p.stream,
         state: p.state,
         isCaller: p.isCaller,
+        route: p.route || null, // 'direct' | 'relay' (through the TURN server), once connected
         channelState: p.dc ? p.dc.readyState : 'none',
       };
     });
@@ -247,7 +249,7 @@ export default class PeerManager {
   // ---------- one RTCPeerConnection per remote user ----------
 
   createPeer(id, isCaller) {
-    const pc = createPeerConnection();
+    const pc = createPeerConnection(this.iceServers);
     const entry = { id, pc, stream: null, state: 'new', isCaller, dc: null };
     this.peers.set(id, entry);
     this.emit();
@@ -399,9 +401,14 @@ export default class PeerManager {
       if (pair) {
         const local = stats.get(pair.localCandidateId);
         const remote = stats.get(pair.remoteCandidateId);
-        console.log(
-          `[webrtc] ${id}: media path ${local && local.candidateType} <-> ${remote && remote.candidateType}`
-        );
+        const types = [local && local.candidateType, remote && remote.candidateType];
+        console.log(`[webrtc] ${id}: media path ${types[0]} <-> ${types[1]}`);
+        // 'relay' on either side means the media goes through the TURN server
+        const entry = this.peers.get(id);
+        if (entry && entry.pc === pc) {
+          entry.route = types.includes('relay') ? 'relay' : 'direct';
+          this.emit();
+        }
       }
     } catch {
       /* stats are only for debugging */

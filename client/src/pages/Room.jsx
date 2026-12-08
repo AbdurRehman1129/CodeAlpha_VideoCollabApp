@@ -10,6 +10,7 @@ import useChat from '../hooks/useChat.js';
 import useFileTransfer from '../hooks/useFileTransfer.js';
 import useWhiteboardSocket from '../hooks/useWhiteboardSocket.js';
 import useRoomKey from '../hooks/useRoomKey.js';
+import useIceServers from '../hooks/useIceServers.js';
 import useLeaveOnUnload from '../hooks/useLeaveOnUnload.js';
 import usePersistentState from '../hooks/usePersistentState.js';
 import { getSocket } from '../socket/socket.js';
@@ -19,7 +20,7 @@ import VideoGrid from '../components/VideoGrid.jsx';
 import ChatPanel from '../components/ChatPanel.jsx';
 import FilePanel from '../components/FilePanel.jsx';
 import Whiteboard from '../components/Whiteboard.jsx';
-import { describeConnectionState, isBusyState } from '../lib/webrtc.js';
+import { describeConnectionState, forceRelay, isBusyState } from '../lib/webrtc.js';
 
 const initial = (name = '?') => name.trim().charAt(0).toUpperCase() || '?';
 const shortId = (id) => (id ? `#${id.slice(-4)}` : '');
@@ -71,12 +72,15 @@ export default function Room() {
   // 3) Join the room only after the camera/mic question is settled (stream ready, or failed),
   //    so our tracks exist before any WebRTC offer/answer is created.
   const mediaSettled = !mediaLoading && (!!localStream || !!mediaError);
-  const socketEnabled = !!room && mediaSettled && !ended;
+  // 3b) ... and after the STUN/TURN list is loaded from the server (Phase 32)
+  const { ready: iceReady, iceServers, hasTurn } = useIceServers(!!room && !ended);
+  const socketEnabled = !!room && mediaSettled && iceReady && !ended;
 
   // usePeers must come BEFORE useRoomSocket (its listeners must exist before we join)
   const { peers, setOutgoingVideo, onData, getOpenChannels } = usePeers(
     localStream,
-    socketEnabled
+    socketEnabled,
+    iceServers
   );
 
   // Is somebody else presenting right now? (only one sharer at a time)
@@ -406,14 +410,32 @@ export default function Room() {
               </span>
               <span className="tag">{shortId(mySocketId)}</span>
             </li>
-            {participants.map((p) => (
-              <li className="participant" key={p.socketId}>
-                <span className="avatar">{initial(p.name)}</span>
-                <span className="p-name">{p.name}</span>
-                <span className="tag">{shortId(p.socketId)}</span>
-              </li>
-            ))}
+            {participants.map((p) => {
+              const route = (peers.find((x) => x.socketId === p.socketId) || {}).route;
+              return (
+                <li className="participant" key={p.socketId}>
+                  <span className="avatar">{initial(p.name)}</span>
+                  <span className="p-name">{p.name}</span>
+                  {route && (
+                    <span
+                      className={`tag route-${route}`}
+                      title={route === 'relay' ? 'Media goes through the TURN relay server' : 'Direct connection'}
+                    >
+                      {route}
+                    </span>
+                  )}
+                  <span className="tag">{shortId(p.socketId)}</span>
+                </li>
+              );
+            })}
           </ul>
+          <p className="muted small-text turn-note">
+            {forceRelay()
+              ? 'Relay test mode: only the TURN server is used.'
+              : hasTurn
+                ? 'TURN relay available for calls across networks.'
+                : 'No TURN server set up: calls between different networks may fail.'}
+          </p>
         </aside>
       </div>
     </div>

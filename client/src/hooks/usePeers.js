@@ -3,6 +3,7 @@ import { connectSocket } from '../socket/socket.js';
 import PeerManager from '../lib/PeerManager.js';
 
 // React wrapper around PeerManager.
+// iceServers: the STUN/TURN list (Phase 32), already loaded when `enabled` is true.
 // Returns { peers, setOutgoingVideo, sendData, broadcastData, onData, getOpenChannels }
 //   peers: one item per remote user { socketId, userId, name, micOn, cameraOn, sharing, stream, state, isCaller }
 //   setOutgoingVideo(track | null): send my screen (or back to the camera) to everyone
@@ -13,12 +14,14 @@ import PeerManager from '../lib/PeerManager.js';
 //
 // Must be called BEFORE useRoomSocket in the component so that the manager's socket
 // listeners exist before the server sends 'existing-users'.
-export default function usePeers(localStream, enabled) {
+export default function usePeers(localStream, enabled, iceServers) {
   const [peers, setPeers] = useState([]);
 
   const managerRef = useRef(null);
   const localStreamRef = useRef(localStream);
   localStreamRef.current = localStream;
+  const iceServersRef = useRef(iceServers); // the list is loaded before `enabled` becomes true
+  iceServersRef.current = iceServers;
   // Components can subscribe before the manager exists, so the listeners live here
   const dataListenersRef = useRef(new Set());
 
@@ -29,6 +32,7 @@ export default function usePeers(localStream, enabled) {
     const manager = new PeerManager({
       socket,
       getLocalStream: () => localStreamRef.current,
+      iceServers: iceServersRef.current,
       onChange: setPeers,
       onData: (message) => dataListenersRef.current.forEach((fn) => fn(message)),
     });

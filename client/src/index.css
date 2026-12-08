@@ -1218,3 +1218,24 @@ button.danger:hover:not(:disabled) {
 .key-missing button {
   margin-top: 0;
 }
+
+/* ---------- Phase 32: connection route (direct / relay) ---------- */
+.tag.route-relay,
+.tag.route-direct {
+  padding: 1px 7px;
+  border-radius: 8px;
+}
+
+.tag.route-relay {
+  background: #4a3a14;
+  color: #ffd27a;
+}
+
+.tag.route-direct {
+  background: #14392a;
+  color: #6ee7a0;
+}
+
+.turn-note {
+  margin: 12px 0 0;
+}

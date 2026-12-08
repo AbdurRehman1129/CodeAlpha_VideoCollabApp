@@ -6,6 +6,7 @@ const { corsOrigin } = require('./config/security');
 const { apiLimiter } = require('./middleware/rateLimit');
 const authRoutes = require('./routes/auth');
 const roomRoutes = require('./routes/rooms');
+const iceRoutes = require('./routes/ice');
 
 // The Express app (REST API). server.js adds Socket.io and starts listening.
 const app = express();
@@ -41,6 +42,7 @@ app.get('/api/health', (req, res) => {
 app.use('/api', apiLimiter);
 app.use('/api/auth', authRoutes);
 app.use('/api/rooms', roomRoutes);
+app.use('/api/ice-servers', iceRoutes);
 
 // 404 for unknown API routes
 app.use('/api', (req, res) => {
