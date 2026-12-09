@@ -44,6 +44,7 @@ app.get('/api/health', (req, res) => {
 // Routes
 app.use('/api', apiLimiter);
 app.use('/api/auth', authRoutes);
+app.use('/api/profile', require('./routes/profile'));
 app.use('/api/rooms', roomRoutes);
 app.use('/api/ice-servers', iceRoutes);
 

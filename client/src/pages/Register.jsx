@@ -1,3 +1,4 @@
+import PasswordInput from '../components/PasswordInput.jsx';
 import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -60,8 +61,7 @@ export default function Register() {
         />
 
         <label>Password</label>
-        <input
-          type="password"
+        <PasswordInput
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           placeholder="At least 6 characters"

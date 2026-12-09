@@ -92,16 +92,15 @@ module.exports = (io, socket) => {
       }
 
       // Does the room exist, who is the host and has this person been let in before?
-      const found = await Room.findOne({ roomId }).select('host admitted');
+      const found = await Room.findOne({ roomId }).select('host admitted removed');
       if (!found) return reply({ ok: false, message: ROOM_GONE });
       if (socket.disconnected) return;
 
       const hostId = String(found.host);
       const isHost = hostId === socket.user.id;
+      const listed = (list) => (list || []).some((id) => String(id) === socket.user.id);
       const approved =
-        isHost ||
-        !REQUIRE_APPROVAL ||
-        (found.admitted || []).some((id) => String(id) === socket.user.id);
+        isHost || (!listed(found.removed) && (!REQUIRE_APPROVAL || listed(found.admitted)));
 
       if (!approved) {
         if (state.isDenied(roomId, socket.user.id)) {
@@ -129,6 +128,15 @@ module.exports = (io, socket) => {
       const room = await lifecycle.markActive(roomId);
       if (!room) return reply({ ok: false, message: ROOM_GONE });
 
+      if (room.endsAt && room.endsAt <= new Date()) return reply({ ok: false, message: ROOM_GONE });
+      let { startedAt, endsAt } = room;
+      if (!startedAt) {
+        // The clock starts when the first person gets in
+        startedAt = new Date();
+        if (room.durationMinutes) endsAt = new Date(+startedAt + room.durationMinutes * 60000);
+        await Room.updateOne({ roomId, startedAt: null }, { startedAt, endsAt });
+      }
+
       // The socket may have disconnected while we were waiting for the database
       if (socket.disconnected) {
         lifecycle.markEmpty(roomId);
@@ -154,22 +162,27 @@ module.exports = (io, socket) => {
       }
 
       // Everything below is synchronous, so two people cannot squeeze past the limit
-      if (state.isFull(roomId)) {
+      const limit = room.maxUsers || state.MAX_USERS_PER_ROOM;
+      if (state.getUserCount(roomId) >= limit) {
         return reply({
           ok: false,
-          message: `Room is full (max ${state.MAX_USERS_PER_ROOM} participants)`,
+          message: `Room is full (max ${limit} participants)`,
         });
       }
 
       leaveCurrentRoom(); // a socket can only be in one room at a time
       cancelWaiting(); // it may have been on the waiting list
 
+      const locks = state.getLocks(roomId, socket.user.id);
       const me = {
         socketId: socket.id,
         userId: socket.user.id,
         name: socket.user.name,
-        micOn: true,
-        cameraOn: true,
+        avatar: socket.user.avatar,
+        micOn: !locks.mic,
+        cameraOn: !locks.camera,
+        micLocked: locks.mic,
+        camLocked: locks.camera,
         sharing: false,
         isHost, // set by the server only, so nobody can claim to be the host
       };
@@ -180,7 +193,10 @@ module.exports = (io, socket) => {
       socket.join(roomId);
 
       socket.to(roomId).emit('user-joined', me);
+      // My own locks first (also clears old ones left on screen after a server restart)
+      socket.emit('user-locks', { socketId: socket.id, micLocked: locks.mic, camLocked: locks.camera });
       socket.emit('existing-users', existing);
+      socket.emit('room-timer', { startedAt: +startedAt, endsAt: endsAt ? +endsAt : null, now: Date.now() });
       // Phase 27: send the drawing so far. Taken in the same synchronous block as the join,
       // so every later 'draw' message arrives AFTER it and nothing is missed or doubled.
       whiteboard.getHistoryBatches(roomId).forEach((batch) => socket.emit('whiteboard-history', batch));
@@ -220,7 +236,7 @@ module.exports = (io, socket) => {
 
   decide('admit-user', async (roomId, entry, reply) => {
     // Saved in the database: the guest can refresh or reconnect later without asking again
-    const result = await Room.updateOne({ roomId }, { $addToSet: { admitted: entry.userId } });
+    const result = await Room.updateOne({ roomId }, { $addToSet: { admitted: entry.userId }, $pull: { removed: entry.userId } });
     if (!result.matchedCount) return reply({ ok: false, message: ROOM_GONE });
 
     state.removeWaiting(roomId, entry.socketId);
@@ -262,6 +278,7 @@ module.exports = (io, socket) => {
       }
 
       await Room.deleteOne({ roomId });
+      state.clearLocks(roomId);
 
       // Tell everybody (people still waiting too), then clear the room's memory
       io.to(roomId).emit('room-ended', { roomId, by: socket.user.name });

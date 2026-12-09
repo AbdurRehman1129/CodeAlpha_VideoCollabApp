@@ -6,7 +6,7 @@ import { connectSocket, disconnectSocket } from '../socket/socket.js';
 const isAuthError = (err) => /^authentication error/i.test((err && err.message) || '');
 
 // Connects to the server, joins the room and keeps the participant list up to date.
-// status: 'idle' | 'connecting' | 'joined' | 'error' | 'replaced' | 'ended' | 'waiting' | 'denied'
+// status: 'idle' | 'connecting' | 'joined' | 'error' | 'replaced' | 'ended' | 'waiting' | 'denied' | 'removed'
 //         ('waiting' = asked to join, the host has not answered yet; 'denied' = the host said no)
 //         ('ended' = the host ended the meeting for everyone, the room no longer exists)
 // offline: true while the connection is down and socket.io is retrying (Wi-Fi dropped, server
@@ -110,6 +110,18 @@ export default function useRoomSocket(roomId, enabled = true) {
       setOffline(false);
     };
 
+    // The host removed us. We do not rejoin by ourselves.
+    const onRemoved = (info) => {
+      if (!active) return;
+      active = false; // ignore everything that follows on this connection
+      socket.off('connect', join);
+      setStatus('removed');
+      setEndedBy((info && info.by) || '');
+      setError('');
+      setParticipants([]);
+      setOffline(false);
+    };
+
     const onDisconnect = (reason) => {
       if (!active) return;
       setOffline(true);
@@ -129,6 +141,7 @@ export default function useRoomSocket(roomId, enabled = true) {
     socket.on('room-ended', onRoomEnded);
     socket.on('join-approved', onApproved);
     socket.on('join-denied', onDenied);
+    socket.on('removed-from-room', onRemoved);
     socket.on('disconnect', onDisconnect);
 
     if (socket.connected) join();
@@ -144,6 +157,7 @@ export default function useRoomSocket(roomId, enabled = true) {
       socket.off('room-ended', onRoomEnded);
       socket.off('join-approved', onApproved);
       socket.off('join-denied', onDenied);
+      socket.off('removed-from-room', onRemoved);
       socket.off('disconnect', onDisconnect);
       disconnectSocket(); // the server removes us from the room on disconnect
     };

@@ -18,10 +18,15 @@ module.exports = (io, socket) => {
     const roomId = socket.data.roomId;
     if (!roomId || !state.isInRoom(roomId, socket.id)) return;
 
-    const micOn = payload && payload.micOn;
-    const cameraOn = payload && payload.cameraOn;
+    let micOn = payload && payload.micOn;
+    let cameraOn = payload && payload.cameraOn;
     if (typeof micOn !== 'boolean' || typeof cameraOn !== 'boolean') return;
     if (!allow()) return;
+
+    // Locked by the host: whatever the client claims, it is off
+    const me = state.getUser(roomId, socket.id);
+    if (me.micLocked) micOn = false;
+    if (me.camLocked) cameraOn = false;
 
     let sharing = payload.sharing === true; // does this person want to share their screen?
 

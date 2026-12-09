@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import useAudioLevel from '../hooks/useAudioLevel.js';
-import { MicIcon, MicOffIcon, VideoIcon, VideoOffIcon } from './icons.jsx';
+import { MicIcon, MicOffIcon, VideoIcon, VideoOffIcon, RemoveUserIcon } from './icons.jsx';
 
 const initial = (name = '?') => name.trim().charAt(0).toUpperCase() || '?';
 
@@ -29,13 +29,17 @@ export default function VideoTile({
   onSelect,
   onMicAction,
   onCameraAction,
+  onRemove,
+  avatar = '',
+  micLocked = false, // the host muted this person
+  camLocked = false, // the host turned this person's camera off
 }) {
   const videoRef = useRef(null);
   const [blocked, setBlocked] = useState(false); // browser refused to autoplay with sound
 
   const hasVideoTrack = !!stream && stream.getVideoTracks().length > 0;
   const hasAudio = !!stream && stream.getAudioTracks().length > 0;
-  const showVideo = hasVideoTrack && (cameraOn || sharing);
+  const showVideo = hasVideoTrack && (sharing || (cameraOn && !camLocked));
   const level = useAudioLevel(isLocal ? stream : null);
 
   useEffect(() => {
@@ -52,10 +56,11 @@ export default function VideoTile({
     };
   }, [stream, isLocal]);
 
-  // Speaker off: silence everyone else's audio on this device
+  // Speaker off, or muted by the host: silence this audio on this device. The second check
+  // also holds if the muted person's browser is tampered with.
   useEffect(() => {
-    if (videoRef.current) videoRef.current.muted = isLocal || !speakerOn;
-  }, [isLocal, speakerOn]);
+    if (videoRef.current) videoRef.current.muted = isLocal || !speakerOn || micLocked;
+  }, [isLocal, speakerOn, micLocked, stream]);
 
   const playNow = () => {
     const video = videoRef.current;
@@ -76,11 +81,13 @@ export default function VideoTile({
         ref={videoRef}
         autoPlay
         playsInline
-        muted={isLocal || !speakerOn} /* never play my own audio back to myself */
+        muted={isLocal || !speakerOn || micLocked} /* never play my own audio back to myself */
         className={`${mirror ? 'mirror' : ''} ${sharing ? 'contain' : ''}`}
         style={{ display: showVideo ? 'block' : 'none' }}
       />
-      {!showVideo && <div className="tile-avatar">{initial(name)}</div>}
+      {!showVideo && <div className="tile-avatar">
+          {avatar ? <img className="avatar-img" src={avatar} alt="" /> : initial(name)}
+        </div>}
 
       <div className="tile-label">
         {name}
@@ -105,20 +112,23 @@ export default function VideoTile({
       {controllable && selected && (
         <div className="host-tools" role="group" aria-label={`Controls for ${name}`}>
           <button
-            className={`host-tool ${micOn ? 'danger' : ''}`}
+            className={`host-tool ${micLocked ? '' : 'danger'}`}
             onClick={stop(onMicAction)}
-            title={micOn ? `Mute ${name}` : `Ask ${name} to unmute`}
+            title={micLocked ? `Allow ${name} to unmute` : `Mute ${name}`}
+            aria-label={micLocked ? `Allow ${name} to unmute` : `Mute ${name}`}
           >
-            {micOn ? <MicOffIcon size={20} /> : <MicIcon size={20} />}
-            <span>{micOn ? 'Mute' : 'Ask to unmute'}</span>
+            {micLocked ? <MicIcon size={20} /> : <MicOffIcon size={20} />}
           </button>
           <button
-            className={`host-tool ${cameraOn ? 'danger' : ''}`}
+            className={`host-tool ${camLocked ? '' : 'danger'}`}
             onClick={stop(onCameraAction)}
-            title={cameraOn ? `Turn off ${name}'s camera` : `Ask ${name} to turn the camera on`}
+            title={camLocked ? `Allow ${name}'s camera` : `Turn off ${name}'s camera`}
+            aria-label={camLocked ? `Allow ${name}'s camera` : `Turn off ${name}'s camera`}
           >
-            {cameraOn ? <VideoOffIcon size={20} /> : <VideoIcon size={20} />}
-            <span>{cameraOn ? 'Stop camera' : 'Ask to start camera'}</span>
+            {camLocked ? <VideoIcon size={20} /> : <VideoOffIcon size={20} />}
+          </button>
+          <button className="host-tool danger" onClick={stop(onRemove)} title={`Remove ${name}`} aria-label={`Remove ${name}`}>
+            <RemoveUserIcon size={20} />
           </button>
         </div>
       )}

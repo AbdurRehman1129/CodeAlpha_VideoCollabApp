@@ -17,7 +17,7 @@ module.exports = async (socket, next) => {
     if (!user) return next(new Error('Authentication error: user not found'));
 
     // Available in every handler as socket.user
-    socket.user = { id: user._id.toString(), name: user.name, email: user.email };
+    socket.user = { id: user._id.toString(), name: user.name, email: user.email, avatar: user.avatar };
     next();
   } catch (err) {
     next(new Error('Authentication error: invalid or expired token'));

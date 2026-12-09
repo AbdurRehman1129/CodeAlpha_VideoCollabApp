@@ -3,6 +3,7 @@
 // This lives only in server memory (fine for this project: one server instance).
 
 const whiteboard = require('./whiteboardState');
+const history = require('../services/history');
 
 const MAX_USERS_PER_ROOM = 5; // mesh WebRTC works well up to about 4-5 people
 
@@ -29,6 +30,7 @@ const isInRoom = (roomId, socketId) => !!(rooms.get(roomId) && rooms.get(roomId)
 const addUser = (roomId, user) => {
   if (!rooms.has(roomId)) rooms.set(roomId, new Map());
   rooms.get(roomId).set(user.socketId, user);
+  history.start(roomId, user);
 };
 
 // Change fields of a user already in the room (e.g. micOn / cameraOn)
@@ -46,6 +48,7 @@ const removeUser = (roomId, socketId) => {
   if (!room) return null;
   const user = room.get(socketId) || null;
   room.delete(socketId);
+  history.finish(socketId);
   whiteboard.userLeft(roomId, socketId); // Phase 27: their unfinished strokes are over
   if (room.size === 0) {
     rooms.delete(roomId);
@@ -109,7 +112,26 @@ const denyUser = (roomId, userId) => {
 };
 const isDenied = (roomId, userId) => (denied.get(`${roomId}:${userId}`) || 0) > Date.now();
 
+// ---------- host locks (mic / camera switched off by the host) ----------
+// Kept per account, not per connection, so a refresh does not remove a lock.
+const locks = new Map(); // roomId -> Map(userId -> { mic, camera })
+
+const getLocks = (roomId, userId) =>
+  (locks.has(roomId) && locks.get(roomId).get(userId)) || { mic: false, camera: false };
+
+const setLocks = (roomId, userId, change) => {
+  const next = { ...getLocks(roomId, userId), ...change };
+  if (!locks.has(roomId)) locks.set(roomId, new Map());
+  locks.get(roomId).set(userId, next);
+  return next;
+};
+
+const clearLocks = (roomId) => locks.delete(roomId);
+
 module.exports = {
+  getLocks,
+  setLocks,
+  clearLocks,
   getUser,
   getWaiting,
   getWaitingUser,

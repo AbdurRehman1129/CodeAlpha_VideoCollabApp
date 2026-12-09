@@ -31,25 +31,29 @@ export default function Controls({
   onLeave,
   isHost = false,
   onEndForAll,
+  micLocked = false,
+  camLocked = false,
 }) {
+  const micLabel = micLocked ? 'The host muted you' : micOn ? 'Mute microphone' : 'Unmute microphone';
+  const camLabel = camLocked ? 'The host turned off your camera' : cameraOn ? 'Turn camera off' : 'Turn camera on';
   return (
     <div className="controls-bar">
       <button
-        className={`ctrl-btn ${micOn ? '' : 'off'}`}
+        className={`ctrl-btn ${micOn && !micLocked ? '' : 'off'}`}
         onClick={onToggleMic}
-        disabled={!hasAudio}
-        title={micOn ? 'Mute microphone' : 'Unmute microphone'}
-        aria-label={micOn ? 'Mute microphone' : 'Unmute microphone'}
+        disabled={!hasAudio || micLocked}
+        title={micLabel}
+        aria-label={micLabel}
       >
         {micOn ? <MicIcon /> : <MicOffIcon />}
       </button>
 
       <button
-        className={`ctrl-btn ${cameraOn ? '' : 'off'}`}
+        className={`ctrl-btn ${cameraOn && !camLocked ? '' : 'off'}`}
         onClick={onToggleCamera}
-        disabled={!hasVideo}
-        title={cameraOn ? 'Turn camera off' : 'Turn camera on'}
-        aria-label={cameraOn ? 'Turn camera off' : 'Turn camera on'}
+        disabled={!hasVideo || camLocked}
+        title={camLabel}
+        aria-label={camLabel}
       >
         {cameraOn ? <VideoIcon /> : <VideoOffIcon />}
       </button>

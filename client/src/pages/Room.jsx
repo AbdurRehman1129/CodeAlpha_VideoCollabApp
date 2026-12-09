@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import api from '../api/axios.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import useRoomSocket from '../hooks/useRoomSocket.js';
+import MeetingTimer, { useMeetingTimer } from '../components/MeetingTimer.jsx';
+import useHostLocks from '../hooks/useHostLocks.js';
 import useMedia from '../hooks/useMedia.js';
 import usePeers from '../hooks/usePeers.js';
 import useScreenShare from '../hooks/useScreenShare.js';
@@ -22,14 +24,14 @@ import ChatPanel from '../components/ChatPanel.jsx';
 import FilePanel from '../components/FilePanel.jsx';
 import Whiteboard from '../components/Whiteboard.jsx';
 import JoinRequests from '../components/JoinRequests.jsx';
-import { describeConnectionState, forceRelay, isBusyState } from '../lib/webrtc.js';
+import { describeConnectionState, isBusyState } from '../lib/webrtc.js';
 
 const initial = (name = '?') => name.trim().charAt(0).toUpperCase() || '?';
-const shortId = (id) => (id ? `#${id.slice(-4)}` : '');
 
 export default function Room() {
   const { roomId } = useParams();
   const navigate = useNavigate();
+  const creating = !!useLocation().state?.creating; // I just pressed "Start Meeting"
   const { user } = useAuth();
 
   const [room, setRoom] = useState(null);
@@ -48,7 +50,7 @@ export default function Room() {
   const [endError, setEndError] = useState('');
   const [selectedId, setSelectedId] = useState(null); // host: the tile whose controls are open
   const [toast, setToast] = useState(''); // short message at the top of the call
-  const [hostAsk, setHostAsk] = useState(null); // { action, by }: the host asks me to unmute / start camera
+  const hasJoinedRef = useRef(false); // true once the server has let me in
   const isHost = !!room && !!room.host && String(room.host.id) === String(user.id);
 
   // 1) Check through the REST API that the room exists
@@ -84,7 +86,7 @@ export default function Room() {
   //    so our tracks exist before any WebRTC offer/answer is created.
   const mediaSettled = !mediaLoading && (!!localStream || !!mediaError);
   // 3b) ... and after the STUN/TURN list is loaded from the server (Phase 32)
-  const { ready: iceReady, iceServers, hasTurn } = useIceServers(!!room && !ended);
+  const { ready: iceReady, iceServers } = useIceServers(!!room && !ended);
   const socketEnabled = !!room && mediaSettled && iceReady && !ended;
 
   // usePeers must come BEFORE useRoomSocket (its listeners must exist before we join)
@@ -111,11 +113,26 @@ export default function Room() {
     enabled: socketEnabled,
     blockedBy: remoteSharer ? remoteSharer.name : null,
   });
+  // Short message, disappears by itself
+  const showToast = useCallback((text) => {
+    setToast(text);
+    setTimeout(() => setToast((cur) => (cur === text ? '' : cur)), 4000);
+  }, []);
+
+  // Locked by the host? Then it is switched off and stays off until the host allows it.
+  // After unlocking it stays off until I switch it on myself.
+  const locks = useHostLocks(socketEnabled, showToast);
+  useEffect(() => {
+    if (locks.mic && micOn) setMic(false);
+    if (locks.camera && cameraOn) setCamera(false);
+  }, [locks, micOn, cameraOn, setMic, setCamera]);
+
+  const timer = useMeetingTimer(socketEnabled);
+
   const {
     participants,
     status,
     error: socketError,
-    mySocketId,
     offline,
     endedBy,
   } = useRoomSocket(roomId, socketEnabled);
@@ -123,48 +140,19 @@ export default function Room() {
   // Host: people waiting to be let in
   const joinRequests = useJoinRequests(socketEnabled && isHost);
 
-  // Short message, disappears by itself
-  const showToast = useCallback((text) => {
-    setToast(text);
-    setTimeout(() => setToast((cur) => (cur === text ? '' : cur)), 4000);
-  }, []);
-
-  // The host controls my microphone / camera
-  useEffect(() => {
-    if (!socketEnabled || status !== 'joined') return undefined;
-    const socket = getSocket();
-    if (!socket) return undefined;
-    const onHostControl = ({ action, by }) => {
-      if (action === 'mute') {
-        setMic(false);
-        showToast(`${by} muted your microphone`);
-      } else if (action === 'camera-off') {
-        setCamera(false);
-        showToast(`${by} turned off your camera`);
-      } else if (action === 'ask-unmute' || action === 'ask-camera-on') {
-        setHostAsk({ action, by }); // only a request: it is my decision
-      }
-    };
-    socket.on('host-control', onHostControl);
-    return () => socket.off('host-control', onHostControl);
-  }, [socketEnabled, status, setMic, setCamera, showToast]);
-
-  // Host: mute / camera-off (forced) or ask to unmute / start the camera (a request)
+  // Host: lock / unlock somebody's mic or camera, or remove them
   const hostAct = (peer, action) => {
     const socket = getSocket();
     if (!socket || !socket.connected) return showToast('You are offline right now');
+    const done = {
+      mute: `${peer.name} was muted`,
+      unmute: `${peer.name} can unmute now`,
+      'camera-off': `${peer.name}'s camera was turned off`,
+      'camera-on': `${peer.name} can use the camera now`,
+      remove: `${peer.name} was removed`,
+    };
     socket.emit('host-control', { to: peer.socketId, action }, (res) => {
-      if (res && res.ok) {
-        showToast(
-          action === 'mute'
-            ? `${peer.name} was muted`
-            : action === 'camera-off'
-              ? `${peer.name}'s camera was turned off`
-              : `Asked ${peer.name}`
-        );
-      } else {
-        showToast((res && res.message) || 'Could not do that');
-      }
+      showToast(res && res.ok ? done[action] : (res && res.message) || 'Could not do that');
     });
     setSelectedId(null);
   };
@@ -234,7 +222,7 @@ export default function Room() {
   // Same account joined from another tab/device, or the host ended the meeting:
   // stop camera, mic and connections here
   useEffect(() => {
-    if (status === 'replaced' || status === 'ended') setEnded(true);
+    if (status === 'replaced' || status === 'ended' || status === 'removed') setEnded(true);
   }, [status]);
 
   // Host: delete the room for everybody (the server then tells every participant)
@@ -257,8 +245,8 @@ export default function Room() {
   };
 
   // Tell everyone whether my mic/camera are on (also sent again after every (re)join)
-  const sendMicOn = micOn && hasAudio;
-  const sendCameraOn = cameraOn && hasVideo;
+  const sendMicOn = micOn && hasAudio && !locks.mic;
+  const sendCameraOn = cameraOn && hasVideo && !locks.camera;
   useEffect(() => {
     if (status !== 'joined') return;
     const socket = getSocket();
@@ -337,6 +325,24 @@ export default function Room() {
     );
   }
 
+  if (status === 'removed') {
+    return (
+      <div className="center-screen">
+        <div className="card end-card">
+          <h1>You were removed</h1>
+          <p className="muted">
+            {endedBy || 'The host'} removed you from this meeting. To come back, the host has to let
+            you in again.
+          </p>
+          <button onClick={() => window.location.reload()}>Ask to join again</button>
+          <button className="secondary" onClick={() => navigate('/', { replace: true })}>
+            Back to lobby
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (ended || status === 'replaced') {
     return (
       <div className="center-screen">
@@ -363,15 +369,36 @@ export default function Room() {
     );
   }
 
+  // Forget the "creating" flag once inside, so a refresh says "Joining..."
+  if (status === 'joined' && creating) window.history.replaceState({ ...window.history.state, usr: null }, '');
+
+  // Do not show the meeting before the server has let me in, otherwise a new person sees it
+  // for a moment before the waiting screen. (A later reconnect keeps the meeting on screen.)
+  if (status === 'joined') hasJoinedRef.current = true;
+  if (!hasJoinedRef.current) {
+    return (
+      <div className="center-screen">
+        <div className="card end-card" role="status">
+          <span className="spinner big" aria-hidden="true" />
+          <h1>{creating ? 'Creating Meeting...' : 'Joining...'}</h1>
+          <p className="muted">
+            {offline
+              ? 'Cannot reach the server. Trying again...'
+              : mediaLoading
+                ? 'Allow the camera and microphone to continue.'
+                : 'Please wait a moment.'}
+          </p>
+          <button className="secondary" onClick={() => navigate('/', { replace: true })}>
+            Cancel
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const total = participants.length + 1;
 
-  // Two tabs logged into the same account have the same name: add a short id to tell them apart
-  const nameCounts = {};
-  [user.name, ...peers.map((p) => p.name)].forEach((n) => {
-    nameCounts[n] = (nameCounts[n] || 0) + 1;
-  });
   const visiblePeers = peers.filter((p) => p.stream);
-  const tileName = (p) => (nameCounts[p.name] > 1 ? `${p.name} ${shortId(p.socketId)}` : p.name);
 
   return (
     <div className="room-page">
@@ -384,6 +411,7 @@ export default function Room() {
           <span className="muted small-text hide-mobile"> · hosted by {room.host?.name}</span>
         </div>
         <div className="room-actions">
+          <MeetingTimer timer={timer} />
           <span className={`status-pill ${status === 'joined' ? 'ok' : 'wait'}`}>
             {status === 'joined' ? 'Connected' : 'Connecting...'}
           </span>
@@ -458,6 +486,7 @@ export default function Room() {
                 <VideoTile
                   stream={screenStream || localStream}
                   name={user.name}
+                  avatar={user.avatar}
                   isLocal
                   micOn={micOn}
                   cameraOn={cameraOn}
@@ -469,7 +498,8 @@ export default function Room() {
                   <VideoTile
                     key={p.socketId}
                     stream={p.stream}
-                    name={tileName(p)}
+                    name={p.name}
+                    avatar={p.avatar}
                     status={describeConnectionState(p.state)}
                     busy={isBusyState(p.state)}
                     micOn={p.micOn}
@@ -477,11 +507,14 @@ export default function Room() {
                     speakerOn={speakerOn}
                     sharing={p.sharing}
                     isHost={p.isHost}
-                    controllable={isHost}
+                    controllable={isHost && !p.isHost}
                     selected={selectedId === p.socketId}
                     onSelect={() => setSelectedId((cur) => (cur === p.socketId ? null : p.socketId))}
-                    onMicAction={() => hostAct(p, p.micOn ? 'mute' : 'ask-unmute')}
-                    onCameraAction={() => hostAct(p, p.cameraOn ? 'camera-off' : 'ask-camera-on')}
+                    micLocked={p.micLocked}
+                    camLocked={p.camLocked}
+                    onMicAction={() => hostAct(p, p.micLocked ? 'unmute' : 'mute')}
+                    onCameraAction={() => hostAct(p, p.camLocked ? 'camera-on' : 'camera-off')}
+                    onRemove={() => hostAct(p, 'remove')}
                   />
                 ))}
               </VideoGrid>
@@ -502,8 +535,10 @@ export default function Room() {
                 speakerOn={speakerOn}
                 hasAudio={hasAudio}
                 hasVideo={hasVideo}
-                onToggleMic={toggleMic}
-                onToggleCamera={toggleCamera}
+                onToggleMic={() => !locks.mic && toggleMic()}
+                onToggleCamera={() => !locks.camera && toggleCamera()}
+                micLocked={locks.mic}
+                camLocked={locks.camera}
                 onToggleSpeaker={() => setSpeakerOn((on) => !on)}
                 showShare={canShareScreen}
                 sharing={sharing}
@@ -530,32 +565,6 @@ export default function Room() {
         {toast && (
           <div className="toast" role="status">
             {toast}
-          </div>
-        )}
-
-        {hostAsk && (
-          <div className="ask-card" role="alertdialog" aria-live="assertive">
-            <p>
-              <strong>{hostAsk.by}</strong>{' '}
-              {hostAsk.action === 'ask-unmute'
-                ? 'asks you to unmute your microphone.'
-                : 'asks you to turn on your camera.'}
-            </p>
-            <div className="modal-actions">
-              <button className="secondary small-btn" onClick={() => setHostAsk(null)}>
-                Not now
-              </button>
-              <button
-                className="small-btn"
-                onClick={() => {
-                  if (hostAsk.action === 'ask-unmute') setMic(true);
-                  else setCamera(true);
-                  setHostAsk(null);
-                }}
-              >
-                {hostAsk.action === 'ask-unmute' ? 'Unmute' : 'Turn on camera'}
-              </button>
-            </div>
           </div>
         )}
 
@@ -592,7 +601,7 @@ export default function Room() {
           onClose={() => setSidePanel(null)}
           keyStatus={keyStatus}
           onSetKey={setKeyFromInput}
-          labelFor={(m) => (nameCounts[m.name] > 1 ? `${m.name} ${shortId(m.socketId)}` : m.name)}
+          labelFor={(m) => m.name}
         />
 
         <FilePanel
@@ -604,7 +613,7 @@ export default function Room() {
             .filter((p) => p.channelState === 'open')
             .map((p) => ({
               id: p.socketId,
-              label: nameCounts[p.name] > 1 ? `${p.name} ${shortId(p.socketId)}` : p.name,
+              label: p.name,
             }))}
           onSend={files.sendFiles}
           onCancel={files.cancel}
@@ -615,18 +624,21 @@ export default function Room() {
           <h3>Participants ({total})</h3>
           <ul className="participants-list">
             <li className="participant">
-              <span className="avatar">{initial(user.name)}</span>
+              <span className="avatar">
+                    {user.avatar ? <img className="avatar-img" src={user.avatar} alt="" /> : initial(user.name)}
+                  </span>
               <span className="p-name">
                 {user.name} <em>(You)</em>
               </span>
               {isHost && <span className="tag host-tag">Host</span>}
-              <span className="tag">{shortId(mySocketId)}</span>
             </li>
             {participants.map((p) => {
               const route = (peers.find((x) => x.socketId === p.socketId) || {}).route;
               return (
                 <li className="participant" key={p.socketId}>
-                  <span className="avatar">{initial(p.name)}</span>
+                  <span className="avatar">
+                    {p.avatar ? <img className="avatar-img" src={p.avatar} alt="" /> : initial(p.name)}
+                  </span>
                   <span className="p-name">{p.name}</span>
                   {p.isHost && <span className="tag host-tag">Host</span>}
                   {route && (
@@ -637,18 +649,10 @@ export default function Room() {
                       {route}
                     </span>
                   )}
-                  <span className="tag">{shortId(p.socketId)}</span>
                 </li>
               );
             })}
           </ul>
-          <p className="muted small-text turn-note">
-            {forceRelay()
-              ? 'Relay test mode: only the TURN server is used.'
-              : hasTurn
-                ? 'TURN relay available for calls across networks.'
-                : 'No TURN server set up: calls between different networks may fail.'}
-          </p>
         </aside>
       </div>
     </div>

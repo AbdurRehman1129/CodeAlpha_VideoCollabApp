@@ -58,9 +58,9 @@ const check = (name, cond) => {
     check('guest joins after approval', (await ask(guest, 'join-room', { roomId })).ok === true);
 
     // Host controls
-    const muted = once(guest, 'host-control');
+    const muted = once(guest, 'user-locks');
     check('host mutes the guest', (await ask(host, 'host-control', { to: guest.id, action: 'mute' })).ok === true);
-    check('guest receives "mute"', (await muted).action === 'mute');
+    check('guest is locked', (await muted).micLocked === true);
     check('guest cannot control the host', (await ask(guest, 'host-control', { to: host.id, action: 'mute' })).ok === false);
 
     // Coming back later does not need a new approval
@@ -69,6 +69,13 @@ const check = (name, cond) => {
     sockets.push(guest);
     const again = await ask(guest, 'join-room', { roomId });
     check('an admitted guest can rejoin without asking', again.ok === true && !again.waiting);
+
+    // Removing someone takes away the approval
+    const removed = once(guest, 'removed-from-room');
+    check('host removes the guest', (await ask(host, 'host-control', { to: guest.id, action: 'remove' })).ok === true);
+    await removed;
+    const back = await ask(guest, 'join-room', { roomId });
+    check('a removed guest has to wait again', back.ok === true && back.waiting === true);
 
     // Deny path: needs a third account, so we only check the host-only rule here
     await ask(host, 'end-room');

@@ -25,9 +25,14 @@ const roomResponse = (room) => ({
 // POST /api/rooms  -> create a room (logged-in users)
 router.post('/', protect, roomCreateLimiter, async (req, res, next) => {
   try {
+    const { maxUsers = 5, durationMinutes = 0 } = req.body || {};
+    if (!Number.isInteger(maxUsers) || maxUsers < 2 || maxUsers > 10 ||
+      !Number.isInteger(durationMinutes) || durationMinutes < 0 || durationMinutes > 1440) {
+      return res.status(400).json({ message: 'Invalid room settings' });
+    }
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
-        const room = await Room.create({ roomId: generateRoomId(), host: req.user._id });
+        const room = await Room.create({ roomId: generateRoomId(), host: req.user._id, maxUsers, durationMinutes });
         return res.status(201).json({ room: roomResponse(room) });
       } catch (err) {
         if (err.code !== 11000) throw err; // only retry on duplicate roomId

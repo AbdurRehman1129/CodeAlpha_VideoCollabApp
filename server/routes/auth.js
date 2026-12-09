@@ -28,6 +28,7 @@ const userResponse = (user) => ({
   name: user.name,
   email: user.email,
   role: user.role,
+  avatar: user.avatar,
 });
 
 // POST /api/auth/register

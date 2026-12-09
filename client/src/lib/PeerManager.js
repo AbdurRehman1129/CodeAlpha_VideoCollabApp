@@ -50,6 +50,7 @@ export default class PeerManager {
       'user-joined': (user) => this.onUserJoined(user),
       'user-left': (user) => this.onUserLeft(user),
       'media-state': (payload) => this.onMediaState(payload),
+      'user-locks': (payload) => this.onUserLocks(payload),
       offer: (payload) => this.handleOffer(payload),
       answer: (payload) => this.handleAnswer(payload),
       'ice-candidate': (payload) => this.handleIceCandidate(payload),
@@ -72,6 +73,9 @@ export default class PeerManager {
         micOn: user ? user.micOn !== false : true,
         cameraOn: user ? user.cameraOn !== false : true,
         sharing: user ? user.sharing === true : false,
+        avatar: user ? user.avatar : '',
+        micLocked: user ? user.micLocked === true : false,
+        camLocked: user ? user.camLocked === true : false,
         stream: p.stream,
         state: p.state,
         isCaller: p.isCaller,
@@ -171,6 +175,14 @@ export default class PeerManager {
   }
 
   // Someone turned their microphone / camera on or off
+  // The host locked or unlocked somebody's microphone / camera
+  onUserLocks({ socketId, micLocked, camLocked, micOn, cameraOn }) {
+    const user = this.users.get(socketId);
+    if (!user) return;
+    this.users.set(socketId, { ...user, micLocked, camLocked, micOn, cameraOn });
+    this.emit();
+  }
+
   onMediaState({ socketId, micOn, cameraOn, sharing }) {
     const user = this.users.get(socketId);
     if (!user) return;

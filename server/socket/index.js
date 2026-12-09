@@ -49,6 +49,8 @@ const initSocket = (httpServer) => {
     });
   });
 
+  require('./expiry')(io);
+
   return io;
 };
 
