@@ -16,7 +16,7 @@ const userSchema = new mongoose.Schema(
       trim: true,
     },
     password: { type: String, required: true, minlength: 6, maxlength: 72, select: false },
-    avatar: { type: String, default: '' }, // small data URL
+    avatar: { type: String, default: '' }, // data URL of a ~256px picture
     role: { type: String, enum: ['user', 'admin'], default: 'user' },
   },
   { timestamps: true }

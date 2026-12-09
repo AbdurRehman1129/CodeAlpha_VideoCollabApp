@@ -1,0 +1,9 @@
+# Apache / cPanel hosting under /videocollab/: every page is index.html (React Router)
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteBase /videocollab/
+  RewriteRule ^index\.html$ - [L]
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule . /videocollab/index.html [L]
+</IfModule>

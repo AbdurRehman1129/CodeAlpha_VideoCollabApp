@@ -5,7 +5,32 @@ collaborative whiteboard, encrypted chat/files and JWT authentication.
 
 **Stack:** Node.js, Express, MongoDB (Mongoose), Socket.io, WebRTC, React (Vite), Web Crypto API.
 
-> Work in progress. Full README is added in Phase 35.
+## Features
+
+- **Pre-join screen:** preview your camera, check the microphone level, pick the microphone, camera and speaker (speaker choice works in Chrome and Edge) and switch mic/camera on or off before entering.
+- **Whiteboard with a drawing turn:** only one person draws at a time, everybody else watches (they can still zoom and move their own view). The server enforces it. The host can take over, stop somebody, or switch drawing off for participants. Idle turns end after 90 seconds.
+- **Undo / redo** of your own strokes (Ctrl+Z / Ctrl+Y), synced to everyone, and **Save PNG** to download the board.
+- Profile page with a sharp 256px photo (stored as a base64 data URL, about 15-30 KB).
+
+## Run everything with Docker
+
+```bash
+cp .env.docker.example .env      # set JWT_SECRET (instructions inside the file)
+docker compose up --build
+```
+
+Open <http://localhost:8080> (use `localhost`, the camera needs localhost or https). The API is on port 5000 and MongoDB data is kept in a Docker volume.
+
+## Tests
+
+| Where | Command | What it checks |
+|-------|---------|----------------|
+| `server/` | `npm run check` | every server file parses |
+| `server/` | `npm test` | whiteboard drawing turn, host takeover, idle expiry, undo (no database needed) |
+| `client/` | `npm test` | chat/file encryption and file transfer |
+| `server/` | `npm run test:whiteboard -- <token> <roomId>` | live socket test against a running server |
+
+GitHub Actions (`.github/workflows/ci.yml`) runs the checks, the tests, the client build and both Docker builds on every push and pull request.
 
 ## Run the server (dev)
 

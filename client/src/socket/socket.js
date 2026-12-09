@@ -12,7 +12,7 @@ let socket = null;
 export const connectSocket = () => {
   if (socket) return socket;
   socket = io(SOCKET_URL || undefined, {
-    auth: { token: localStorage.getItem('token') },
+    auth: { token: localStorage.getItem('vc:token') },
     reconnection: true,
     reconnectionDelay: 1000,
   });

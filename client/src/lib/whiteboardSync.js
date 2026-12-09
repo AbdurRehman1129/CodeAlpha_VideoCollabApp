@@ -93,6 +93,17 @@ export function clearStore(store) {
   store.remote.clear();
 }
 
+// Somebody took back one of their strokes (undo). Returns true if it was on my board.
+export function removeRemoteStroke(store, socketId, strokeId) {
+  const key = `${socketId}:${strokeId}`;
+  const stroke = store.remote.get(key);
+  if (!stroke) return false;
+  store.remote.delete(key);
+  const index = store.strokes.indexOf(stroke);
+  if (index >= 0) store.strokes.splice(index, 1);
+  return true;
+}
+
 // Keep memory bounded: drop the oldest strokes
 export function trimStore(store) {
   while (store.strokes.length > MAX_STROKES) {

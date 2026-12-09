@@ -28,6 +28,7 @@ const connect = () =>
   });
 
 const join = (socket, id) => new Promise((resolve) => socket.emit('join-room', { roomId: id }, resolve));
+const claim = (socket, payload) => new Promise((resolve) => socket.emit('board-claim', payload || {}, resolve));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const strokesOf = (s) => s.history.flatMap((m) => m.strokes);
 
@@ -54,6 +55,9 @@ const line = (strokeId, color, n, done) => ({
     await wait(100);
     check('A joins an empty room and gets an empty history (reset)', a.history.length === 1 && a.history[0].reset === true && a.history[0].strokes.length === 0);
 
+    const claimed = await claim(a);
+    check('A takes the drawing turn', claimed && claimed.ok === true);
+
     // A draws two finished strokes and one that is still in progress
     a.emit('draw', line('s1', '#ff0000', 10, true));
     a.emit('draw', line('s2', '#00ff00', 5, true));
@@ -77,6 +81,17 @@ const line = (strokeId, color, n, done) => ({
     const piece = await Promise.race([live, wait(1000).then(() => null)]);
     check('B receives the rest of stroke s3 live', !!piece && piece.strokeId === 's3');
 
+    // Lock: B is only watching. B cannot take the turn, draw or clear while A holds it.
+    const denied = await claim(b);
+    check('B cannot take the turn while A is drawing', denied && denied.ok === false);
+    let aGotDraw = false;
+    a.once('draw', () => (aGotDraw = true));
+    b.emit('draw', line('hack', '#000000', 5, true));
+    b.emit('draw-clear');
+    await wait(200);
+    check('B drawing is ignored (A never receives it)', !aGotDraw);
+    check('B clear is ignored (history still has strokes)', strokesOf(await (async () => { const t = await connect(); clients.push(t); await join(t, roomId); await wait(150); return t; })()).length >= 3);
+
     // A long stroke is split into several history messages
     a.emit('draw', line('big', '#123456', 100, false));
     for (let i = 0; i < 60; i++) a.emit('draw', line('big', '#123456', 100, i === 59));
@@ -90,8 +105,8 @@ const line = (strokeId, color, n, done) => ({
     check('C gets the 6100-point stroke complete (split over messages)', bigPoints === 6100 && c.history.length > 1);
     check('only the last piece of the big stroke is done', big.filter((s) => s.done).length === 1 && big[big.length - 1].done);
 
-    // Clear wipes the history
-    b.emit('draw-clear');
+    // Clear wipes the history (only the person drawing may clear)
+    a.emit('draw-clear');
     await wait(200);
     const d = await connect();
     clients.push(d);
@@ -99,7 +114,10 @@ const line = (strokeId, color, n, done) => ({
     await wait(200);
     check('after "clear" a new joiner gets an empty board', strokesOf(d).length === 0);
 
+    a.emit('board-release', {}, () => {});
+    await wait(100);
     // Everybody leaves: the drawing is gone, even if somebody draws and the room empties
+    await claim(a);
     a.emit('draw', line('s9', '#abcdef', 4, true));
     await wait(100);
     clients.forEach((s) => s.disconnect());

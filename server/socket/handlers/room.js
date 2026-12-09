@@ -200,6 +200,7 @@ module.exports = (io, socket) => {
       // Phase 27: send the drawing so far. Taken in the same synchronous block as the join,
       // so every later 'draw' message arrives AFTER it and nothing is missed or doubled.
       whiteboard.getHistoryBatches(roomId).forEach((batch) => socket.emit('whiteboard-history', batch));
+      socket.emit('board-state', whiteboard.getControl(roomId)); // who holds the board right now
       // The host also learns who is waiting at the door
       if (isHost) socket.emit('waiting-list', state.getWaiting(roomId));
       reply({ ok: true, roomId });

@@ -9,7 +9,7 @@ export function AuthProvider({ children }) {
 
   // On first load / refresh: if a token is saved, ask the server who we are
   useEffect(() => {
-    const token = localStorage.getItem('token');
+    const token = localStorage.getItem('vc:token');
     if (!token) {
       setLoading(false);
       return;
@@ -17,12 +17,12 @@ export function AuthProvider({ children }) {
     api
       .get('/auth/me')
       .then((res) => setUser(res.data.user))
-      .catch(() => localStorage.removeItem('token'))
+      .catch(() => localStorage.removeItem('vc:token'))
       .finally(() => setLoading(false));
   }, []);
 
   const saveSession = (data) => {
-    localStorage.setItem('token', data.token);
+    localStorage.setItem('vc:token', data.token);
     setUser(data.user);
   };
 
@@ -37,7 +37,7 @@ export function AuthProvider({ children }) {
   };
 
   const logout = () => {
-    localStorage.removeItem('token');
+    localStorage.removeItem('vc:token');
     setUser(null);
   };
 

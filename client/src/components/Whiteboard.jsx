@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import usePersistentState from '../hooks/usePersistentState.js';
 import {
+  BOARD_ASPECT,
   DEFAULT_COLOR,
   DEFAULT_SIZE,
   ERASER_COLOR,
@@ -30,6 +31,7 @@ import {
   applyHistory,
   clearStore,
   createStore,
+  removeRemoteStroke,
   StrokeSender,
   trimStore,
 } from '../lib/whiteboardSync.js';
@@ -55,6 +57,13 @@ export default function Whiteboard({
   sendClear,
   subscribeClear,
   subscribeHistory,
+  sendUndo,
+  subscribeUndo,
+  board = { ownerSocketId: null, ownerName: '', participantsCanDraw: true, mine: false, message: '', seq: 0 },
+  isHost = false,
+  claimBoard,
+  releaseBoard,
+  setParticipantsCanDraw,
 }) {
   const stageRef = useRef(null);
   const canvasRef = useRef(null);
@@ -73,6 +82,7 @@ export default function Whiteboard({
   const gestureRef = useRef(null); // running two-finger gesture
   const panRef = useRef(null); // running mouse drag-move
   const lockRef = useRef(false); // after a gesture: no drawing until every finger is lifted
+  const finishStrokeRef = useRef(() => {});
   const gateRef = useRef(null); // StrokeGate of the stroke I am drawing (touch: waits for a 2nd finger)
 
   // Pen settings (remembered on this device)
@@ -83,6 +93,30 @@ export default function Whiteboard({
   penRef.current = { tool, color, size };
   const [confirmClear, setConfirmClear] = useState(false); // "Clear" asks once more
   const [notice, setNotice] = useState(''); // e.g. "Ali cleared the board"
+
+  // Drawing turn: only the person who holds it can draw or clear; everybody else watches
+  // (they can still zoom and move their own view). The server enforces the same rule.
+  const mine = board.mine;
+  const mineRef = useRef(mine);
+  mineRef.current = mine;
+  const [claiming, setClaiming] = useState(false);
+
+  // Undo / redo of MY strokes (the ones I drew in this visit). Undo removes the stroke for
+  // everybody; redo draws it again on top.
+  const undoRef = useRef([]); // my finished strokes, oldest first
+  const redoRef = useRef([]); // strokes I took back
+  const redoTimerRef = useRef(null);
+  const [counts, setCounts] = useState({ undo: 0, redo: 0 });
+  const syncCounts = () => setCounts({ undo: undoRef.current.length, redo: redoRef.current.length });
+  const resetHistory = () => {
+    undoRef.current = [];
+    redoRef.current = [];
+    if (redoTimerRef.current) clearTimeout(redoTimerRef.current);
+    redoTimerRef.current = null;
+    syncCounts();
+  };
+  const someoneElse = board.ownerSocketId !== null && !mine;
+  const canClaim = !someoneElse && (isHost || board.participantsCanDraw);
 
   const dpr = () => window.devicePixelRatio || 1;
 
@@ -188,6 +222,8 @@ export default function Whiteboard({
     if (open) layout();
   }, [open, layout]);
 
+  useEffect(() => () => redoTimerRef.current && clearTimeout(redoTimerRef.current), []);
+
   // ----- sending my strokes / receiving the others' -----
 
   useEffect(() => {
@@ -225,6 +261,7 @@ export default function Whiteboard({
     return subscribeHistory((message) => {
       const store = storeRef.current;
       applyHistory(store, message);
+      if (message.reset === true) resetHistory();
       // I am drawing right now: that stroke is not on the server yet, so keep it
       const mine = strokeRef.current;
       if (message.reset === true && mine && !store.strokes.includes(mine)) store.strokes.push(mine);
@@ -232,17 +269,38 @@ export default function Whiteboard({
     });
   }, [subscribeHistory, paintAll]);
 
+  // Somebody else took back a stroke
+  useEffect(() => {
+    if (!subscribeUndo) return undefined;
+    return subscribeUndo((message) => {
+      if (message && removeRemoteStroke(storeRef.current, message.socketId, message.strokeId)) paintAll();
+    });
+  }, [subscribeUndo, paintAll]);
+
   // Somebody else cleared the board
   useEffect(
     () =>
       subscribeClear((message) => {
         clearStore(storeRef.current);
+        resetHistory();
         if (strokeRef.current) storeRef.current.strokes.push(strokeRef.current); // I am mid-stroke: keep it
         paintAll();
         setNotice(`${(message && message.name) || 'Someone'} cleared the board`);
       }),
     [subscribeClear, paintAll]
   );
+
+  // A message from the server about the turn ("Ali took over the board" ...)
+  useEffect(() => {
+    if (board.message) setNotice(board.message);
+  }, [board.seq]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // I lost the turn (the host took over, it timed out ...): my stroke ends here
+  useEffect(() => {
+    if (mine) return;
+    finishStrokeRef.current();
+    setConfirmClear(false);
+  }, [mine]);
 
   // The notice disappears by itself; the "sure?" question too
   useEffect(() => {
@@ -283,10 +341,15 @@ export default function Whiteboard({
     if (gateRef.current) gateRef.current.commit();
     paintLatest(stroke, true);
     if (senderRef.current) senderRef.current.end();
+    undoRef.current.push(stroke);
+    if (undoRef.current.length > 100) undoRef.current.shift();
     strokeRef.current = null;
     gateRef.current = null;
     drawPointerRef.current = null;
+    syncCounts();
   };
+
+  finishStrokeRef.current = finishStroke;
 
   // A second finger landed while the first stroke was still pending: it was the start of a
   // zoom gesture, so forget the stroke. Nothing was painted or sent yet.
@@ -335,6 +398,7 @@ export default function Whiteboard({
       return;
     }
     if (lockRef.current || drawPointerRef.current !== null) return;
+    if (!mineRef.current) return; // watching only: zoom and move work, drawing does not
 
     drawPointerRef.current = e.pointerId;
     const pen = penRef.current;
@@ -346,6 +410,8 @@ export default function Whiteboard({
       points: [toBoard(e)],
     };
     strokeRef.current = stroke;
+    redoRef.current = []; // a new stroke ends the redo chain
+    syncCounts();
     storeRef.current.strokes.push(stroke);
     trimStore(storeRef.current);
 
@@ -460,8 +526,111 @@ export default function Whiteboard({
 
   const fitBoard = () => setView({ ...DEFAULT_VIEW });
 
+  const undo = () => {
+    if (!mineRef.current || strokeRef.current) return;
+    const { strokes } = storeRef.current;
+    while (undoRef.current.length > 0) {
+      const stroke = undoRef.current.pop();
+      const index = strokes.lastIndexOf(stroke);
+      if (index < 0) continue; // it was cleared or dropped meanwhile
+      strokes.splice(index, 1);
+      redoRef.current.push(stroke);
+      paintAll();
+      if (sendUndo) sendUndo(stroke.id);
+      break;
+    }
+    syncCounts();
+  };
+
+  const redo = () => {
+    if (!mineRef.current || strokeRef.current) return;
+    const stroke = redoRef.current.pop();
+    if (!stroke) return syncCounts();
+    storeRef.current.strokes.push(stroke);
+    undoRef.current.push(stroke);
+    paintWhole(stroke);
+    syncCounts();
+    // Send it again in small pieces, slowly enough for the server's rate limit
+    let from = 0;
+    const step = () => {
+      redoTimerRef.current = null;
+      const points = stroke.points.slice(from, from + 100);
+      from += 100;
+      const done = from >= stroke.points.length;
+      sendDraw({ strokeId: stroke.id, color: stroke.color, size: stroke.size, points, done });
+      if (!done) redoTimerRef.current = setTimeout(step, 15);
+    };
+    step();
+    return undefined;
+  };
+
+  // Ctrl+Z / Ctrl+Y (Cmd on Mac), unless the person is typing somewhere
+  const shortcutRef = useRef(null);
+  shortcutRef.current = { undo, redo };
+  useEffect(() => {
+    const onKey = (e) => {
+      if (!openRef.current || !(e.ctrlKey || e.metaKey)) return;
+      const t = e.target;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) shortcutRef.current.undo();
+      else if (key === 'y' || (key === 'z' && e.shiftKey)) shortcutRef.current.redo();
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Save the board as a sharp PNG (everybody can do this, also while watching)
+  const exportPng = () => {
+    const width = 1920;
+    const height = Math.round(width / BOARD_ASPECT);
+    const out = document.createElement('canvas');
+    out.width = width;
+    out.height = height;
+    const ctx = out.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+    storeRef.current.strokes.forEach((stroke) => drawStroke(ctx, stroke, width, height));
+    out.toBlob((blob) => {
+      if (!blob) return;
+      const link = document.createElement('a');
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
+      link.href = URL.createObjectURL(blob);
+      link.download = `whiteboard-${stamp}.png`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+      setNotice('Board saved as a PNG picture');
+    }, 'image/png');
+  };
+
+  const startDrawing = async () => {
+    if (!claimBoard || claiming) return;
+    setClaiming(true);
+    const result = await claimBoard();
+    setClaiming(false);
+    if (!result.ok) setNotice(result.message || 'Could not take the board');
+  };
+  const stopDrawing = async () => {
+    finishStroke();
+    if (releaseBoard) await releaseBoard();
+  };
+  const takeOver = async () => {
+    if (!claimBoard) return;
+    const result = await claimBoard({ force: true });
+    if (!result.ok) setNotice(result.message || 'Could not take over');
+  };
+  const closeBoard = () => {
+    if (mineRef.current) stopDrawing(); // closing the board hands it back
+    onClose();
+  };
+
   // "Clear" wipes the board for EVERYBODY, so it asks once more before doing it
   const onClearClick = () => {
+    if (!mineRef.current) return;
     if (!confirmClear) {
       setConfirmClear(true);
       return;
@@ -469,6 +638,7 @@ export default function Whiteboard({
     setConfirmClear(false);
     finishStroke();
     clearStore(storeRef.current);
+    resetHistory();
     paintAll();
     if (sendClear) sendClear();
   };
@@ -479,7 +649,7 @@ export default function Whiteboard({
         <div className="board-title">
           <strong>Whiteboard</strong>
           <span className={`muted small-text board-hint ${notice ? 'notice' : ''}`}>
-            {notice || 'Two fingers: zoom and move'}
+            {notice || (mine ? 'You are drawing' : 'Two fingers: zoom and move')}
           </span>
         </div>
         <div className="board-tools">
@@ -492,23 +662,71 @@ export default function Whiteboard({
           <button className="secondary small-btn" onClick={fitBoard}>
             Fit
           </button>
+          <button className="secondary small-btn btn-anim" onClick={undo} disabled={!mine || counts.undo === 0} title="Undo (Ctrl+Z)">
+            ↶ Undo
+          </button>
+          <button className="secondary small-btn btn-anim" onClick={redo} disabled={!mine || counts.redo === 0} title="Redo (Ctrl+Y)">
+            Redo ↷
+          </button>
+          <button className="secondary small-btn btn-anim" onClick={exportPng} title="Download the board as a PNG picture">
+            Save PNG
+          </button>
           <button
             className={`small-btn ${confirmClear ? 'danger' : 'secondary'}`}
             onClick={onClearClick}
-            title="Clears the board for everyone"
+            disabled={!mine}
+            title={mine ? 'Clears the board for everyone' : 'Only the person drawing can clear the board'}
           >
             {confirmClear ? 'Sure? Clear all' : 'Clear'}
           </button>
-          <button className="secondary small-btn" onClick={onClose}>
+          <button className="secondary small-btn" onClick={closeBoard}>
             Close
           </button>
         </div>
       </div>
 
-      <div className="board-palette" role="toolbar" aria-label="Drawing tools">
+      <div className={`board-status ${mine ? 'mine' : someoneElse ? 'locked' : 'free'}`} role="status" aria-live="polite">
+        <span className="status-dot" />
+        <span className="status-text">
+          {mine && 'You are drawing. Everyone else is watching.'}
+          {someoneElse && `${board.ownerName || 'Someone'} is drawing. You are watching.`}
+          {!mine && !someoneElse && (canClaim ? 'The board is free. Start drawing when you are ready.' : 'The host turned drawing off for participants.')}
+        </span>
+        <span className="status-actions">
+          {mine && (
+            <button className="small-btn secondary btn-anim" onClick={stopDrawing}>Stop drawing</button>
+          )}
+          {!mine && canClaim && (
+            <button className="small-btn btn-anim" onClick={startDrawing} disabled={claiming}>
+              {claiming ? 'Please wait...' : 'Start drawing'}
+            </button>
+          )}
+          {someoneElse && isHost && (
+            <>
+              <button className="small-btn btn-anim" onClick={takeOver}>Take over</button>
+              <button className="small-btn secondary btn-anim" onClick={() => releaseBoard && releaseBoard({ force: true })}>
+                Stop {board.ownerName ? board.ownerName.split(' ')[0] : 'them'}
+              </button>
+            </>
+          )}
+          {isHost && setParticipantsCanDraw && (
+            <button
+              className="small-btn secondary btn-anim"
+              onClick={() => setParticipantsCanDraw(!board.participantsCanDraw)}
+              title="Choose whether participants (not only you) can draw"
+              aria-pressed={board.participantsCanDraw}
+            >
+              Participants can draw: {board.participantsCanDraw ? 'On' : 'Off'}
+            </button>
+          )}
+        </span>
+      </div>
+
+      <div className={`board-palette ${mine ? '' : 'locked'}`} role="toolbar" aria-label="Drawing tools" aria-disabled={!mine}>
         <button
           className={`tool-btn ${tool === 'pen' ? 'selected' : ''}`}
           onClick={() => setTool('pen')}
+          disabled={!mine}
           aria-pressed={tool === 'pen'}
         >
           Pen
@@ -516,6 +734,7 @@ export default function Whiteboard({
         <button
           className={`tool-btn ${tool === 'eraser' ? 'selected' : ''}`}
           onClick={() => setTool('eraser')}
+          disabled={!mine}
           aria-pressed={tool === 'eraser'}
         >
           Eraser
@@ -528,6 +747,7 @@ export default function Whiteboard({
             key={c.value}
             className={`swatch ${tool === 'pen' && safeColor(color) === c.value ? 'selected' : ''}`}
             style={{ background: c.value }}
+            disabled={!mine}
             onClick={() => {
               setColor(c.value);
               setTool('pen');
@@ -539,6 +759,7 @@ export default function Whiteboard({
         <input
           type="color"
           className="color-input"
+          disabled={!mine}
           value={safeColor(color)}
           onChange={(e) => {
             setColor(e.target.value);
@@ -555,6 +776,7 @@ export default function Whiteboard({
             key={n}
             className={`size-btn ${safeSize(size) === n ? 'selected' : ''}`}
             onClick={() => setSize(n)}
+            disabled={!mine}
             aria-label={`Brush size ${n}`}
             title={`Size ${n}`}
           >
@@ -572,7 +794,7 @@ export default function Whiteboard({
       <div className="board-stage" ref={stageRef}>
         <canvas
           ref={canvasRef}
-          className={`board-canvas ${tool === 'eraser' ? 'eraser' : ''}`}
+          className={`board-canvas ${mine && tool === 'eraser' ? 'eraser' : ''} ${mine ? '' : 'view-only'}`}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}

@@ -47,4 +47,4 @@ export function putKeyInUrl(keyText) {
 }
 
 export const buildInviteLink = (roomId, keyText) =>
-  `${window.location.origin}/room/${roomId}${keyText ? `#key=${keyText}` : ''}`;
+  `${window.location.origin}${import.meta.env.BASE_URL.replace(/\/$/, '')}/room/${roomId}${keyText ? `#key=${keyText}` : ''}`;

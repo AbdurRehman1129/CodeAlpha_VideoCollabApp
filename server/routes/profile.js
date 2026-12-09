@@ -54,7 +54,7 @@ router.patch('/name', protect, route(async (req, res) => {
 
 router.put('/avatar', protect, route(async (req, res) => {
   const { avatar } = req.body; // '' removes the picture
-  if (!isString(avatar) || avatar.length > 9000 || (avatar && !AVATAR.test(avatar))) {
+  if (!isString(avatar) || avatar.length > 90000 || (avatar && !AVATAR.test(avatar))) {
     return fail(res, 'Invalid picture');
   }
   req.user.avatar = avatar;

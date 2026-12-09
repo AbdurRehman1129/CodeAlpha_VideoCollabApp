@@ -1,0 +1,50 @@
+# Whole app with one command:   docker compose up --build
+#   Website:  http://localhost:8080      API: http://localhost:5000/api/health
+# Copy .env.docker.example to .env first and set JWT_SECRET.
+# (The camera only works on http://localhost or https:// pages, so open it as localhost.)
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  server:
+    build: ./server
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      PORT: 5000
+      MONGO_URI: mongodb://mongo:27017/videocollab
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the .env file (see .env.docker.example)}
+      CLIENT_URL: ${CLIENT_URL:-http://localhost:8080}
+      NODE_ENV: ${NODE_ENV:-production}
+      ROOM_REQUIRE_APPROVAL: ${ROOM_REQUIRE_APPROVAL:-true}
+      METERED_DOMAIN: ${METERED_DOMAIN:-}
+      METERED_API_KEY: ${METERED_API_KEY:-}
+      TURN_URLS: ${TURN_URLS:-}
+      TURN_USERNAME: ${TURN_USERNAME:-}
+      TURN_CREDENTIAL: ${TURN_CREDENTIAL:-}
+    ports:
+      - "5000:5000"
+
+  client:
+    build:
+      context: ./client
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:5000}
+    restart: unless-stopped
+    depends_on:
+      - server
+    ports:
+      - "8080:80"
+
+volumes:
+  mongo-data:

@@ -24,6 +24,7 @@ import ChatPanel from '../components/ChatPanel.jsx';
 import FilePanel from '../components/FilePanel.jsx';
 import Whiteboard from '../components/Whiteboard.jsx';
 import JoinRequests from '../components/JoinRequests.jsx';
+import PreJoin from '../components/PreJoin.jsx';
 import { describeConnectionState, isBusyState } from '../lib/webrtc.js';
 
 const initial = (name = '?') => name.trim().charAt(0).toUpperCase() || '?';
@@ -44,6 +45,7 @@ export default function Room() {
   // screens, closed on phones. Only one panel is open at a time.
   const [sidePanel, setSidePanel] = useState(() => (window.innerWidth >= 900 ? 'people' : null));
   const togglePanel = (name) => setSidePanel((cur) => (cur === name ? null : name));
+  const [ready, setReady] = useState(false); // pressed "Join" on the pre-join screen
   const [boardOpen, setBoardOpen] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false); // host: "end for everyone" dialog
   const [ending, setEnding] = useState(false);
@@ -80,6 +82,13 @@ export default function Room() {
     setCamera,
     hasAudio,
     hasVideo,
+    devices,
+    activeMicId,
+    activeCamId,
+    speakerId,
+    setMicId,
+    setCamId,
+    setSpeakerId,
   } = useMedia(!!room && !ended);
 
   // 3) Join the room only after the camera/mic question is settled (stream ready, or failed),
@@ -87,7 +96,7 @@ export default function Room() {
   const mediaSettled = !mediaLoading && (!!localStream || !!mediaError);
   // 3b) ... and after the STUN/TURN list is loaded from the server (Phase 32)
   const { ready: iceReady, iceServers } = useIceServers(!!room && !ended);
-  const socketEnabled = !!room && mediaSettled && iceReady && !ended;
+  const socketEnabled = !!room && ready && mediaSettled && iceReady && !ended;
 
   // usePeers must come BEFORE useRoomSocket (its listeners must exist before we join)
   const { peers, setOutgoingVideo, onData, getOpenChannels } = usePeers(
@@ -173,8 +182,19 @@ export default function Room() {
   const { messages, unread, send: sendChat } = useChat(socketEnabled, sidePanel === 'chat', roomKey);
 
   // Whiteboard strokes from the others (listens even while the board is closed)
-  const { sendDraw, subscribeDraw, sendClear, subscribeClear, subscribeHistory } =
-    useWhiteboardSocket(socketEnabled);
+  const {
+    sendDraw,
+    subscribeDraw,
+    sendClear,
+    subscribeClear,
+    subscribeHistory,
+    sendUndo,
+    subscribeUndo,
+    board,
+    claimBoard,
+    releaseBoard,
+    setParticipantsCanDraw,
+  } = useWhiteboardSocket(socketEnabled);
   // A dot on the pencil button when somebody draws while my board is closed
   const [boardActivity, setBoardActivity] = useState(false);
   const boardOpenRef = useRef(false);
@@ -276,6 +296,35 @@ export default function Room() {
           <button onClick={() => navigate('/', { replace: true })}>Back to lobby</button>
         </div>
       </div>
+    );
+  }
+
+  // Before joining: check the camera and microphone, choose devices (like Meet / Zoom)
+  if (room && !ready && !ended) {
+    return (
+      <PreJoin
+        room={room}
+        user={user}
+        creating={creating}
+        stream={localStream}
+        loading={mediaLoading}
+        error={mediaError}
+        warning={mediaWarning}
+        retry={retryMedia}
+        micOn={micOn}
+        cameraOn={cameraOn}
+        toggleMic={toggleMic}
+        toggleCamera={toggleCamera}
+        devices={devices}
+        micId={activeMicId}
+        camId={activeCamId}
+        speakerId={speakerId}
+        setMicId={setMicId}
+        setCamId={setCamId}
+        setSpeakerId={setSpeakerId}
+        onJoin={() => setReady(true)}
+        onCancel={() => navigate('/', { replace: true })}
+      />
     );
   }
 
@@ -500,6 +549,7 @@ export default function Room() {
                     stream={p.stream}
                     name={p.name}
                     avatar={p.avatar}
+                    speakerId={speakerId}
                     status={describeConnectionState(p.state)}
                     busy={isBusyState(p.state)}
                     micOn={p.micOn}
@@ -526,6 +576,13 @@ export default function Room() {
                 sendClear={sendClear}
                 subscribeClear={subscribeClear}
                 subscribeHistory={subscribeHistory}
+                sendUndo={sendUndo}
+                subscribeUndo={subscribeUndo}
+                board={board}
+                isHost={isHost}
+                claimBoard={claimBoard}
+                releaseBoard={releaseBoard}
+                setParticipantsCanDraw={setParticipantsCanDraw}
               />
               </div>
 

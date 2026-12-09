@@ -25,6 +25,8 @@ if (process.env.TRUST_PROXY) {
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 
 app.use(cors({ origin: corsOrigin, credentials: true }));
+// The profile picture is a ~256px image sent as a data URL, so that one route gets a bigger limit
+app.use('/api/profile/avatar', express.json({ limit: '120kb' }));
 app.use(express.json({ limit: '10kb' })); // no request here needs more than a few hundred bytes
 
 // The address of the API itself, so opening it in a browser shows that it is alive

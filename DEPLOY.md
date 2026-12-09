@@ -12,6 +12,32 @@ Browser --https/wss--> Render (API + sockets) --> MongoDB Atlas
 Deploy the **backend first** (you need its address for the frontend), then the frontend, then go
 back and tell the backend the frontend's address (`CLIENT_URL`).
 
+## Hosting the website at https://pixelnox.site/videocollab
+
+The app can live in a folder of an existing website. Build it for that folder:
+
+```bash
+cd client
+cp .env.production.example .env.production   # edit VITE_API_URL
+npm ci && npm run build                       # creates client/dist
+```
+
+Upload the **contents of `dist`** to a folder named `videocollab` in the web root of
+pixelnox.site (so `https://pixelnox.site/videocollab/index.html` exists). `dist/.htaccess` makes
+links like `/videocollab/room/abc` work after a refresh on Apache / cPanel hosting. On nginx add:
+
+```nginx
+location /videocollab/ { try_files $uri $uri/ /videocollab/index.html; }
+```
+
+On the backend set `CLIENT_URL=https://pixelnox.site,https://www.pixelnox.site` (the address of
+the *site*, without `/videocollab`). The login token is stored under the name `vc:token`, so it
+does not clash with anything else on the same domain.
+
+Backend on Heroku instead of Render: `server/Procfile` is included. Heroku needs the `server`
+folder as the app root, so deploy it with `git subtree push --prefix server heroku main`, and
+set the same variables as on Render under *Settings > Config Vars*.
+
 ## 1. MongoDB Atlas
 1. Atlas > **Network Access** > Add IP Address > **Allow access from anywhere** (`0.0.0.0/0`).
    Render's free plan has no fixed IP address, so this is required. The database is still

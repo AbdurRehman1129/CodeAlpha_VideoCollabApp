@@ -1,6 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import basicSsl from '@vitejs/plugin-basic-ssl';
 
@@ -16,7 +16,11 @@ const DEV_CERT_DIR = path.join(os.homedir(), '.videocollab-dev-ssl');
 
 export default defineConfig(({ mode }) => {
   const lan = mode === 'lan';
+  // VITE_BASE_PATH=/videocollab/ builds the site for https://yourdomain/videocollab/
+  // (leave it empty to host at the root of a domain or subdomain)
+  const base = loadEnv(mode, process.cwd(), 'VITE_').VITE_BASE_PATH || '/';
   return {
+    base: base.endsWith('/') ? base : `${base}/`,
     plugins: lan ? [react(), basicSsl({ certDir: DEV_CERT_DIR })] : [react()],
     server: {
       port: 5173,

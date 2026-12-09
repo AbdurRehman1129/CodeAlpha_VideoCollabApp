@@ -17,6 +17,112 @@ const PRECISION = 100000; // stored points are rounded to 5 decimals (smaller me
 
 const boards = new Map();
 
+// ---------- Drawing turn (who may draw right now) ----------
+// Like a professional meeting app, only ONE person draws at a time; everybody else watches
+// (they can still zoom and move their own view). The server decides, so a modified client
+// cannot draw or clear while somebody else has the board.
+//
+// controls: roomId -> { ownerSocketId, ownerName, ownerIsHost, lastActivity, participantsCanDraw }
+const IDLE_MS = 90 * 1000; // a turn with no drawing for this long is released automatically
+const controls = new Map();
+let notifier = () => {};
+const setNotifier = (fn) => {
+  notifier = fn;
+};
+
+const getControlRaw = (roomId) => {
+  let c = controls.get(roomId);
+  if (!c) {
+    c = { ownerSocketId: null, ownerName: '', ownerIsHost: false, lastActivity: 0, participantsCanDraw: true };
+    controls.set(roomId, c);
+  }
+  return c;
+};
+
+// What clients are told
+const getControl = (roomId) => {
+  const c = controls.get(roomId) || getControlRaw(roomId);
+  return { ownerSocketId: c.ownerSocketId, ownerName: c.ownerName, participantsCanDraw: c.participantsCanDraw };
+};
+
+const isOwner = (roomId, socketId) => {
+  const c = controls.get(roomId);
+  return !!c && c.ownerSocketId !== null && c.ownerSocketId === socketId;
+};
+
+const touch = (roomId, socketId) => {
+  const c = controls.get(roomId);
+  if (c && c.ownerSocketId === socketId) c.lastActivity = Date.now();
+};
+
+// user = { socketId, name, isHost }. A host may take the board from somebody (force).
+// -> { ok: true, previous } | { ok: false, message }
+function claim(roomId, user, { force = false } = {}) {
+  const c = getControlRaw(roomId);
+  if (!user.isHost && !c.participantsCanDraw) {
+    return { ok: false, message: 'The host has turned drawing off for participants' };
+  }
+  if (c.ownerSocketId === user.socketId) {
+    c.lastActivity = Date.now();
+    return { ok: true, previous: null };
+  }
+  if (c.ownerSocketId !== null && !(force && user.isHost)) {
+    return { ok: false, message: `${c.ownerName || 'Someone'} is drawing right now` };
+  }
+  const previous = c.ownerSocketId !== null ? { socketId: c.ownerSocketId, name: c.ownerName } : null;
+  if (previous) finishStrokesOf(roomId, previous.socketId);
+  c.ownerSocketId = user.socketId;
+  c.ownerName = user.name;
+  c.ownerIsHost = !!user.isHost;
+  c.lastActivity = Date.now();
+  return { ok: true, previous };
+}
+
+// The owner gives the board back, or (force) the host takes the turn away.
+// -> the person who lost the turn, or null if nothing changed
+function release(roomId, socketId, { force = false } = {}) {
+  const c = controls.get(roomId);
+  if (!c || c.ownerSocketId === null) return null;
+  if (!force && c.ownerSocketId !== socketId) return null;
+  const was = { socketId: c.ownerSocketId, name: c.ownerName };
+  finishStrokesOf(roomId, was.socketId);
+  c.ownerSocketId = null;
+  c.ownerName = '';
+  c.ownerIsHost = false;
+  return was;
+}
+
+// Host setting. Returns the person who lost the turn because of it, if any.
+function setParticipantsCanDraw(roomId, value) {
+  const c = getControlRaw(roomId);
+  c.participantsCanDraw = value === true;
+  if (!c.participantsCanDraw && c.ownerSocketId !== null && !c.ownerIsHost) {
+    return release(roomId, null, { force: true });
+  }
+  return null;
+}
+
+// Turns that were not used for IDLE_MS: released. -> [{ roomId, socketId, name }]
+function expireIdle(now = Date.now(), idleMs = IDLE_MS) {
+  const expired = [];
+  controls.forEach((c, roomId) => {
+    if (c.ownerSocketId !== null && now - c.lastActivity >= idleMs) {
+      const was = release(roomId, null, { force: true });
+      if (was) expired.push({ roomId, ...was });
+    }
+  });
+  return expired;
+}
+
+// Strokes of somebody whose turn ended (or who left) are finished
+function finishStrokesOf(roomId, socketId) {
+  const board = boards.get(roomId);
+  if (!board) return;
+  board.strokes.forEach((stroke) => {
+    if (stroke.socketId === socketId) stroke.done = true;
+  });
+}
+
 const getBoard = (roomId) => {
   let board = boards.get(roomId);
   if (!board) {
@@ -69,6 +175,20 @@ function addPiece(roomId, socketId, { strokeId, color, size, points, done }) {
   dropOldest(board);
 }
 
+// Undo: the person who drew a (finished) stroke takes it back. -> true if it was removed
+function removeStroke(roomId, socketId, strokeId) {
+  const board = boards.get(roomId);
+  if (!board) return false;
+  const key = keyOf(socketId, strokeId);
+  const stroke = board.byKey.get(key);
+  if (!stroke || !stroke.done) return false;
+  board.byKey.delete(key);
+  const index = board.strokes.lastIndexOf(stroke);
+  if (index >= 0) board.strokes.splice(index, 1);
+  board.totalPoints -= stroke.points.length;
+  return true;
+}
+
 // "Clear" pressed: forget everything. Strokes still being drawn right now are remembered
 // in `ignored`, so their last pieces do not draw half a stroke on the empty board.
 function clear(roomId) {
@@ -84,6 +204,8 @@ function clear(roomId) {
 
 // Somebody left (closed the tab, lost the connection): their unfinished strokes are over
 function userLeft(roomId, socketId) {
+  // Their drawing turn ends; the others are told so the board does not stay locked
+  if (release(roomId, socketId)) notifier(roomId, { message: '' });
   const board = boards.get(roomId);
   if (!board) return;
   const prefix = `${socketId}:`;
@@ -98,6 +220,7 @@ function userLeft(roomId, socketId) {
 // The last person left: the board is gone
 function dropRoom(roomId) {
   boards.delete(roomId);
+  controls.delete(roomId);
 }
 
 // The history as a list of messages for a new joiner:
@@ -144,4 +267,21 @@ const stats = (roomId) => {
     : null;
 };
 
-module.exports = { addPiece, clear, userLeft, dropRoom, getHistoryBatches, stats };
+module.exports = {
+  addPiece,
+  clear,
+  removeStroke,
+  userLeft,
+  dropRoom,
+  getHistoryBatches,
+  stats,
+  getControl,
+  isOwner,
+  touch,
+  claim,
+  release,
+  setParticipantsCanDraw,
+  expireIdle,
+  setNotifier,
+  IDLE_MS,
+};

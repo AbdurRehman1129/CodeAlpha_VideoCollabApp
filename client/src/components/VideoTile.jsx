@@ -20,6 +20,7 @@ export default function VideoTile({
   status = '',
   busy = false,
   speakerOn = true,
+  speakerId = '', // chosen output device (Chrome / Edge only)
   sharing = false,
   mirror = isLocal,
   isHost = false, // this person is the meeting host (shows a small badge)
@@ -61,6 +62,13 @@ export default function VideoTile({
   useEffect(() => {
     if (videoRef.current) videoRef.current.muted = isLocal || !speakerOn || micLocked;
   }, [isLocal, speakerOn, micLocked, stream]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (video && !isLocal && speakerId && typeof video.setSinkId === 'function') {
+      video.setSinkId(speakerId).catch(() => {}); // unplugged or not allowed: keep the default
+    }
+  }, [speakerId, isLocal, stream]);
 
   const playNow = () => {
     const video = videoRef.current;

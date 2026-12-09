@@ -1,5 +1,6 @@
 const state = require('../roomState');
 const whiteboard = require('../whiteboardState');
+const { createLimiter } = require('../limiter');
 
 // Whiteboard drawing (Phase 25).
 //   client -> server: draw { strokeId, color, size, points: [{x, y}, ...], done }
@@ -31,15 +32,126 @@ const clamp01 = (n) => Math.min(1, Math.max(0, n));
 const CLEAR_LIMIT_COUNT = 5; // at most 5 clears ...
 const CLEAR_LIMIT_WINDOW_MS = 5000; // ... per 5 seconds per connection
 
+// Drawing turn (only one person draws at a time; the server enforces it).
+//   client -> server: board-claim   { force? }  (ack) take the turn; the host may use force to take it over
+//   client -> server: board-release { force? }  (ack) give it back; the host may use force to stop somebody
+//   client (host) -> server: board-setting { participantsCanDraw }  (ack)
+//   server -> room: board-state { ownerSocketId, ownerName, participantsCanDraw, message? }
+//   'draw' and 'draw-clear' from anybody who does not hold the turn are ignored.
+const CONTROL_LIMIT_COUNT = 20; // at most 20 turn requests ...
+const CONTROL_LIMIT_WINDOW_MS = 10000; // ... per 10 seconds per connection
+const SWEEP_MS = 5000;
+let sweeper = null;
+
+const broadcast = (io, roomId, extra = {}) =>
+  io.to(roomId).emit('board-state', { ...whiteboard.getControl(roomId), ...extra });
+
 module.exports = (io, socket) => {
+  whiteboard.setNotifier((roomId, extra) => broadcast(io, roomId, extra));
+  if (!sweeper) {
+    // Releases turns that were not used (somebody walked away while holding the board)
+    sweeper = setInterval(() => {
+      whiteboard.expireIdle().forEach(({ roomId, name }) => {
+        broadcast(io, roomId, { message: `${name}'s drawing turn ended (no activity)` });
+      });
+    }, SWEEP_MS);
+    if (sweeper.unref) sweeper.unref();
+  }
+
+  const allowControl = createLimiter(CONTROL_LIMIT_COUNT, CONTROL_LIMIT_WINDOW_MS);
+  const who = () => {
+    const roomId = socket.data.roomId;
+    const me = roomId && state.getUser(roomId, socket.id);
+    return me ? { roomId, me } : null;
+  };
+
+  socket.on('board-claim', (payload, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {};
+    const ctx = who();
+    if (!ctx) return reply({ ok: false, message: 'You are not in a room' });
+    if (!allowControl()) return reply({ ok: false, message: 'Too many requests, wait a moment' });
+    const force = !!payload && payload.force === true;
+    const result = whiteboard.claim(
+      ctx.roomId,
+      { socketId: socket.id, name: socket.user.name, isHost: !!ctx.me.isHost },
+      { force }
+    );
+    if (!result.ok) return reply(result);
+    broadcast(io, ctx.roomId, {
+      message: result.previous ? `${socket.user.name} took over the board` : '',
+    });
+    reply({ ok: true });
+  });
+
+  socket.on('board-release', (payload, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {};
+    const ctx = who();
+    if (!ctx) return reply({ ok: false, message: 'You are not in a room' });
+    if (!allowControl()) return reply({ ok: false, message: 'Too many requests, wait a moment' });
+    const force = !!payload && payload.force === true && !!ctx.me.isHost;
+    const was = whiteboard.release(ctx.roomId, socket.id, { force });
+    if (was) {
+      broadcast(io, ctx.roomId, {
+        message: was.socketId === socket.id ? '' : `${socket.user.name} stopped ${was.name}'s drawing`,
+      });
+    }
+    reply({ ok: true });
+  });
+
+  socket.on('board-setting', (payload, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {};
+    const ctx = who();
+    if (!ctx || !ctx.me.isHost) return reply({ ok: false, message: 'Only the host can do this' });
+    if (!allowControl()) return reply({ ok: false, message: 'Too many requests, wait a moment' });
+    if (!payload || typeof payload.participantsCanDraw !== 'boolean') {
+      return reply({ ok: false, message: 'Invalid request' });
+    }
+    const lost = whiteboard.setParticipantsCanDraw(ctx.roomId, payload.participantsCanDraw);
+    broadcast(io, ctx.roomId, {
+      message: payload.participantsCanDraw
+        ? 'The host allowed everybody to draw'
+        : `The host turned drawing off for participants${lost ? ` (${lost.name}'s turn ended)` : ''}`,
+    });
+    reply({ ok: true });
+  });
+
+  let lastResync = 0;
+  // A draw / clear from somebody without the turn: ignore it and (at most every 2 seconds)
+  // send them the real state so their screen locks too
+  const denied = () => {
+    const now = Date.now();
+    if (now - lastResync < 2000) return;
+    lastResync = now;
+    socket.emit('board-state', whiteboard.getControl(socket.data.roomId));
+  };
+
   let windowStart = Date.now();
   let count = 0;
   let clearWindowStart = Date.now();
   let clearCount = 0;
 
+  // Undo: take back one of MY finished strokes (only while I hold the turn).
+  //   client -> server: draw-undo { strokeId }
+  //   server -> everybody ELSE: draw-undo { socketId, strokeId }
+  // "Redo" needs no message of its own: the client simply sends the stroke again.
+  const allowUndo = createLimiter(30, 5000);
+  socket.on('draw-undo', (payload) => {
+    const roomId = socket.data.roomId;
+    if (!roomId || !state.isInRoom(roomId, socket.id)) return;
+    if (!whiteboard.isOwner(roomId, socket.id)) return denied();
+    if (!allowUndo()) return;
+    const strokeId = payload && payload.strokeId;
+    if (typeof strokeId !== 'string' || !strokeId || strokeId.length > MAX_ID_LENGTH) return;
+    whiteboard.touch(roomId, socket.id);
+    if (whiteboard.removeStroke(roomId, socket.id, strokeId)) {
+      socket.to(roomId).emit('draw-undo', { socketId: socket.id, strokeId });
+    }
+  });
+
   socket.on('draw-clear', () => {
     const roomId = socket.data.roomId;
     if (!roomId || !state.isInRoom(roomId, socket.id)) return;
+    if (!whiteboard.isOwner(roomId, socket.id)) return denied(); // only the person drawing may clear
 
     const now = Date.now();
     if (now - clearWindowStart >= CLEAR_LIMIT_WINDOW_MS) {
@@ -56,6 +168,7 @@ module.exports = (io, socket) => {
   socket.on('draw', (payload) => {
     const roomId = socket.data.roomId;
     if (!roomId || !state.isInRoom(roomId, socket.id)) return;
+    if (!whiteboard.isOwner(roomId, socket.id)) return denied(); // somebody else has the board
     if (!payload || typeof payload !== 'object') return;
 
     const { strokeId, color, size, points, done } = payload;
@@ -87,6 +200,7 @@ module.exports = (io, socket) => {
       points: clean,
       done: done === true,
     };
+    whiteboard.touch(roomId, socket.id); // the turn is in use
     whiteboard.addPiece(roomId, socket.id, piece); // keep it for people who join later
     socket.to(roomId).emit('draw', { socketId: socket.id, ...piece });
   });
