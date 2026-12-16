@@ -1,3 +1,4 @@
+import ThemeToggle from './ThemeToggle.jsx';
 import { useEffect, useRef, useState } from 'react';
 import useAudioLevel from '../hooks/useAudioLevel.js';
 import { playTestTone } from '../lib/testTone.js';
@@ -74,6 +75,7 @@ export default function PreJoin({
 
   return (
     <div className="center-screen prejoin-screen">
+      <ThemeToggle className="floating" />
       <div className="prejoin card">
         <div className="prejoin-preview">
           <div className="prejoin-video">

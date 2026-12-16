@@ -1,3 +1,4 @@
+import ThemeToggle from '../components/ThemeToggle.jsx';
 import { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -103,6 +104,7 @@ export default function Lobby() {
     <div className="lobby">
       <nav className="topbar">
         <strong className="brand"><span>▶</span> VideoCollab</strong>
+        <ThemeToggle />
         <Link to="/profile" className="user-chip">
           <span className="avatar">
             {user.avatar ? <img className="avatar-img" src={user.avatar} alt="" /> : user.name.charAt(0).toUpperCase()}

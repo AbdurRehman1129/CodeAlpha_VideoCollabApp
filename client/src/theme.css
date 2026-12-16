@@ -1,0 +1,83 @@
+/* "Private room" theme: near-black stage, frosted glass, one encrypted-signal aqua.
+   Imported after index.css. Change the colours in index.css :root. */
+body {
+  font-family: 'Manrope', system-ui, sans-serif;
+  background: radial-gradient(900px 500px at 50% -10%, #3ee6c11f, transparent 70%), var(--bg);
+  background-attachment: fixed;
+}
+h1, h2, h3, .brand { font-family: 'Sora', 'Manrope', sans-serif; font-weight: 600; letter-spacing: -0.025em; }
+
+.card, .tile, .modal, .ask-card, .end-card {
+  background: linear-gradient(180deg, var(--sheen), transparent), var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  box-shadow: inset 0 1px 0 #ffffff12, var(--shadow);
+}
+.tile:hover { transform: none; border-color: #3ee6c166; }
+.hero em { background: none; -webkit-background-clip: border-box; background-clip: border-box; color: var(--primary); }
+
+button, .file-btn { border-radius: 12px; }
+button:hover:not(:disabled) { box-shadow: 0 0 24px #3ee6c140; }
+button, .file-btn.btn-anim, .chat-msg.mine, .ctrl-btn.active, .file-link, .avatar, .tile-avatar, .prejoin-initial, .hero-avatar, .unread-badge { color: var(--on-primary); }
+button.secondary, .ctrl-btn, .tool-btn, .size-btn, .host-tool, .nav-tab, .password-box .eye, .round-btn { color: var(--text); }
+button.secondary { background: var(--field); border: 1px solid var(--border); }
+button.secondary:hover:not(:disabled) { background: #3ee6c11a; border-color: #3ee6c180; }
+.password-box .eye:hover:not(:disabled) { box-shadow: none; }
+button.danger:not(.secondary), .ctrl-btn.off, .ctrl-btn.leave, .ctrl-btn.end-all:hover:not(:disabled), .round-btn.off, .host-tool.danger, .share-stop { color: #fff; }
+.ctrl-btn.active, .ctrl-btn.active:hover:not(:disabled) { color: var(--on-primary); }
+.chat-msg.mine .chat-meta { color: #0b4638; }
+.nav-tab.active { color: var(--text); }
+
+input, select, textarea { background: var(--field); border: 1px solid var(--border); border-radius: 12px; color: var(--text); }
+input:focus, select:focus, textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px #3ee6c12e; }
+
+.topbar, .room-header { background: var(--bar); backdrop-filter: blur(18px); border-bottom: 1px solid var(--border); }
+.participants-panel, .chat-panel, .file-panel { background: var(--side); }
+.dash-nav { background: var(--side); }
+.brand span { background: var(--primary); color: var(--on-primary); animation: none; }
+.cover { background: radial-gradient(60% 120% at 25% 0%, #3ee6c166, transparent), radial-gradient(60% 120% at 80% 100%, #2aa8c955, transparent), #0a1112; animation: none; }
+
+/* Floating control dock */
+.controls-bar {
+  align-self: center; width: fit-content; max-width: calc(100% - 24px); margin: 0 auto 10px;
+  padding: 10px; gap: 8px; flex-wrap: wrap; justify-content: center;
+  background: var(--dock); border: 1px solid var(--border); border-radius: 22px;
+  box-shadow: var(--shadow); backdrop-filter: blur(18px);
+}
+.ctrl-btn { border-radius: 14px; }
+
+.video-tile { border: 1px solid var(--border); border-radius: 20px; background: radial-gradient(circle at 50% 40%, #16282a, #070b0c 70%); color: #fff; }
+.video-tile.selected, .video-tile.controllable:hover { border-color: var(--primary); }
+.tile-label { border-radius: 999px; backdrop-filter: blur(10px); }
+
+:root { --bar: #07090acc; --side: #0c1011; --dock: #141a1ce6; --field: #00000059; --sheen: #ffffff0d; --shadow: 0 30px 60px -30px #000; }
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f3f7f6; --panel: #ffffff; --soft: #e8f0ee; --border: #0b2b2421; --text: #0e1f1c; --muted: #546864;
+  --primary: #0a7d68; --primary-hover: #086653; --on-primary: #ffffff; --danger: #cc2f45;
+  --bar: #ffffffd9; --side: #ffffff; --dock: #fffffff0; --field: #ffffff; --sheen: #ffffff; --shadow: 0 24px 48px -28px #0b2b2466;
+}
+:root[data-theme="light"] .chat-msg.mine .chat-meta { color: #d5f3ec; }
+:root[data-theme="light"] :is(.warning, .status-pill.wait, .board-hint.notice) { color: #875500; border-color: #875500; }
+:root[data-theme="light"] .status-pill.ok, :root[data-theme="light"] :is(.e2e-label, .saved-note) { color: var(--primary); border-color: var(--primary); }
+:root[data-theme="light"] .tag.route-relay { background: #ffedb8; color: #664200; }
+:root[data-theme="light"] .tag.route-direct { background: #d2f2e7; color: #08604f; }
+:root[data-theme="light"] .config-warning { background: #ffe1e4; color: #7c1424; }
+:root[data-theme="light"] :is(.video-tile, .prejoin-video) { --text: #edf5f3; --muted: #a9bbb8; }
+
+button.theme-toggle { width: 40px; height: 40px; flex: none; margin: 0; padding: 0; border-radius: 50%; background: var(--field); border: 1px solid var(--border); font-size: 1.05rem; }
+button.theme-toggle:hover:not(:disabled) { background: var(--soft); transform: rotate(20deg); }
+button.theme-toggle.floating { position: fixed; z-index: 20; top: calc(14px + env(safe-area-inset-top, 0px)); right: 14px; }
+
+/* Extra polish */
+body { transition: background-color 0.3s, color 0.3s; }
+.card, .tile { transition: transform 0.25s, border-color 0.25s, box-shadow 0.25s, background-color 0.3s; }
+.tile:hover { transform: translateY(-4px); }
+.video-tile { animation: tile-in 0.35s ease-out; }
+@keyframes tile-in { from { opacity: 0; transform: scale(0.94); } }
+.status-pill { border-radius: 999px; }
+.status-pill.ok { box-shadow: 0 0 14px #3ee6c133; }
+::selection { background: var(--primary); color: var(--on-primary); }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
+@media (prefers-reduced-motion: reduce) { .video-tile { animation: none; } .tile:hover { transform: none; } }

@@ -1,3 +1,4 @@
+import ThemeToggle from '../components/ThemeToggle.jsx';
 import PasswordInput from '../components/PasswordInput.jsx';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -168,6 +169,7 @@ export default function Profile() {
   return (
     <div className="dash">
       <aside className="dash-nav">
+        <ThemeToggle />
         <Link to="/" className="back-link">{icons.Back}<span>Dashboard</span></Link>
         <div className="nav-tabs" role="tablist">
           {['Profile', 'Security', 'Meetings'].map((name) => (

@@ -4,6 +4,7 @@ import { BrowserRouter } from 'react-router-dom';
 import App from './App.jsx';
 import { AuthProvider } from './context/AuthContext.jsx';
 import './index.css';
+import './theme.css';
 
 // Development only: lets you try the encryption helpers in the browser console, e.g.
 //   const k = await vcCrypto.generateRoomKey(); await vcCrypto.encryptText(k, 'hi')

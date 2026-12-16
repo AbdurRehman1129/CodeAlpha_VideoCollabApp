@@ -1,3 +1,4 @@
+import ThemeToggle from '../components/ThemeToggle.jsx';
 import PasswordInput from '../components/PasswordInput.jsx';
 import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -32,6 +33,7 @@ export default function Login() {
 
   return (
     <div className="center-screen">
+      <ThemeToggle className="floating" />
       <form className="card" onSubmit={handleSubmit}>
         <h1>Welcome back</h1>
         <p className="muted">Log in to start or join a call</p>

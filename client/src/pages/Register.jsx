@@ -1,3 +1,4 @@
+import ThemeToggle from '../components/ThemeToggle.jsx';
 import PasswordInput from '../components/PasswordInput.jsx';
 import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -36,6 +37,7 @@ export default function Register() {
 
   return (
     <div className="center-screen">
+      <ThemeToggle className="floating" />
       <form className="card" onSubmit={handleSubmit}>
         <h1>Create account</h1>
         <p className="muted">Join VideoCollab in seconds</p>

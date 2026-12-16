@@ -1,3 +1,4 @@
+import ThemeToggle from '../components/ThemeToggle.jsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import api from '../api/axios.js';
@@ -460,6 +461,7 @@ export default function Room() {
           <span className="muted small-text hide-mobile"> · hosted by {room.host?.name}</span>
         </div>
         <div className="room-actions">
+          <ThemeToggle />
           <MeetingTimer timer={timer} />
           <span className={`status-pill ${status === 'joined' ? 'ok' : 'wait'}`}>
             {status === 'joined' ? 'Connected' : 'Connecting...'}
