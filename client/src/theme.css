@@ -56,6 +56,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); box-sh
   --bg: #f3f7f6; --panel: #ffffff; --soft: #e8f0ee; --border: #0b2b2421; --text: #0e1f1c; --muted: #546864;
   --primary: #0a7d68; --primary-hover: #086653; --on-primary: #ffffff; --danger: #cc2f45;
   --bar: #ffffffd9; --side: #ffffff; --dock: #fffffff0; --field: #ffffff; --sheen: #ffffff; --shadow: 0 24px 48px -28px #0b2b2466;
+  --btn-bg: #e8f0ee; --btn-hover: #d7e5e1; --card-bg: #eef4f3;
 }
 :root[data-theme="light"] .chat-msg.mine .chat-meta { color: #d5f3ec; }
 :root[data-theme="light"] :is(.warning, .status-pill.wait, .board-hint.notice) { color: #875500; border-color: #875500; }

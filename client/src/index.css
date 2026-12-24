@@ -403,13 +403,13 @@ button.danger:hover:not(:disabled) {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #1c2427;
+  background: var(--btn-bg, #1c2427);
   color: var(--text);
   border: 1px solid var(--border);
 }
 
 .ctrl-btn:hover:not(:disabled) {
-  background: #273336;
+  background: var(--btn-hover, #273336);
 }
 
 .ctrl-btn.off {
@@ -820,7 +820,7 @@ button.danger:hover:not(:disabled) {
   max-width: 88%;
   padding: 8px 10px;
   border-radius: 10px;
-  background: #1a2124;
+  background: var(--card-bg, #1a2124);
 }
 
 .chat-msg.mine {
@@ -928,7 +928,7 @@ button.danger:hover:not(:disabled) {
 .file-item {
   padding: 10px;
   border-radius: 10px;
-  background: #1a2124;
+  background: var(--card-bg, #1a2124);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1123,7 +1123,7 @@ button.danger:hover:not(:disabled) {
   padding: 6px 12px;
   font-size: 0.9rem;
   border-radius: 8px;
-  background: #1c2427;
+  background: var(--btn-bg, #1c2427);
   border: 1px solid var(--border);
   color: var(--text);
 }
@@ -1170,7 +1170,7 @@ button.danger:hover:not(:disabled) {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #1c2427;
+  background: var(--btn-bg, #1c2427);
   border: 1px solid var(--border);
 }
 
@@ -1620,7 +1620,7 @@ button:active:not(:disabled) {
   height: 46px;
   padding: 0;
   border-radius: 50%;
-  background: #1c2427;
+  background: var(--btn-bg, #1c2427);
   border: 1px solid var(--border);
   color: var(--text);
   font-size: 0.85rem;
@@ -1658,7 +1658,7 @@ button:active:not(:disabled) {
   z-index: 45;
   max-width: calc(100vw - 32px);
   padding: 10px 16px;
-  background: #1a2124;
+  background: var(--card-bg, #1a2124);
   border: 1px solid var(--border);
   border-radius: 999px;
   font-size: 0.9rem;
